@@ -19,6 +19,10 @@ inputs:
     description: "Git commit/ref to diff contracts against and pass as judgment --baseline (default: pull request base SHA when present; needs fetch-depth: 0)"
     required: false
     default: ""
+  allow-exec:
+    description: "true: allow executing external [contract.conformance] commands (unsandboxed; default: false)"
+    required: false
+    default: "false"
   json-file:
     description: "Where to write the xiryu-contract-report/v1 JSON report"
     required: false
@@ -78,6 +82,7 @@ runs:
         INPUT_XIRYU_PATH: ${{ inputs.xiryu-path }}
         INPUT_MANIFEST: ${{ inputs.manifest }}
         INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_ALLOW_EXEC: ${{ inputs.allow-exec }}
         INPUT_JSON_FILE: ${{ inputs.json-file }}
         INPUT_EVIDENCE_FILE: ${{ inputs.evidence-file }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}

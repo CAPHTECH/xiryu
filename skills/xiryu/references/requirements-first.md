@@ -22,7 +22,9 @@ implementation can serve as the oracle. Test the documented boundaries directly 
    options and a recommendation. Put the decisions into the transitions of the model, not only into `forbid`, then
    repeat steps 3 and 4. [`judgment`](judgment.md) can store decisions.
 6. **Implement and test.** Reuse the decided model with [test plans](test-plans.md) or
-   [`trace check --domain`](trace-check.md). Cover calculations and input boundaries with unit tests. Undo each fix
+   [`trace check --domain`](trace-check.md) — or bundle `meta`, `conformance` (opt-in `--allow-exec`),
+   `extracted_source`, and `trace_check` into [`xiryu contract check`](contract-gate.md) so the
+   `grounding` status stays visible in CI. Cover calculations and input boundaries with unit tests. Undo each fix
    once in a disposable copy and confirm that a test fails. The unmodified copy must pass.
 7. **Get an independent review.** Give another reviewer the decisions and the diff. Ask for situations outside the
    model, and reproduce each finding before acting on it.

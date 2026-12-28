@@ -9,10 +9,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use crate::cli::conformance_cmd;
 use crate::cli::options;
 use crate::cli::tools::{one_line, CliErr};
+use crate::config_extract::extract_config_with_warnings;
+use crate::contract_grounding_impl::DefaultContractGroundingEngine;
+use crate::contract_grounding_spec::{
+    ConformanceGateConfig, ConformanceRunOutcome, ConformanceRunner, ConformanceSurface,
+    ContractGroundingEngine, ExtractedArtifacts, ExtractedSourceConfig, GroundingCheckResult,
+    GroundingError, GroundingInputs, GroundingState, MetaGateConfig, MetaReportState,
+    MetaRunOutcome, MetaRunner, MetaSurface, SourceExtractorPort,
+};
 use crate::json::{parse_json, Json};
 use crate::solver::probe_output;
+use crate::sql_extract::{extract_sql_migration, StdinSource};
+use crate::verified_domain_registry::default_verified_domain_registry;
 
 mod manifest;
 mod sarif;
@@ -27,6 +38,7 @@ const HELP: &str = include_str!("help.txt");
 struct CheckArgs {
     path: Option<String>,
     base_ref: Option<String>,
+    allow_exec: bool,
     json: bool,
     json_out: Option<String>,
     evidence_out: Option<String>,
@@ -58,6 +70,7 @@ pub(super) struct ContractRun {
     pub status: String,
     pub exit_code: u8,
     pub checks: Vec<CheckResult>,
+    pub grounding: GroundingState,
     pub evidence: Option<Json>,
 }
 
@@ -154,6 +167,14 @@ fn parse_check_args(args: &[String]) -> Result<Option<CheckArgs>, CliErr> {
                     )));
                 }
                 out.base_ref = Some(v);
+            }
+            "--allow-exec" => {
+                if inline.is_some() {
+                    return Err(CliErr::msg(
+                        "argument --allow-exec: ignored explicit argument",
+                    ));
+                }
+                out.allow_exec = true;
             }
             "--json" => {
                 if inline.is_some() {
@@ -358,7 +379,7 @@ fn push_domain_or_plugin_args(args: &mut Vec<String>, c: &ContractEntry) {
     if let Some(fp) = &c.frontend_plugin {
         args.push("--frontend-plugin".to_owned());
         args.push(fp.to_string_lossy().into_owned());
-    } else if let Some(d) = &c.domain {
+    } else if let Some(d) = &c.effective_domain {
         args.push("--domain".to_owned());
         args.push(d.clone());
     }
@@ -625,7 +646,7 @@ fn run_diff_check(
             report: None,
         });
     };
-    if c.domain.is_none() && c.frontend_plugin.is_none() {
+    if c.effective_domain.is_none() && c.frontend_plugin.is_none() {
         return Ok(CheckResult {
             kind: "diff".into(),
             status: "UNSUPPORTED_CORE_DIFF".into(),
@@ -973,6 +994,745 @@ fn run_trace_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, CliErr>
     })
 }
 
+fn parse_summary_kv(line: &str, key: &str) -> Option<usize> {
+    let prefix = format!("{key}=");
+    line.split_whitespace()
+        .find_map(|tok| tok.strip_prefix(&prefix))
+        .and_then(|v| v.parse::<usize>().ok())
+}
+
+fn is_non_waivable_native_outcome(st: &str) -> bool {
+    matches!(st, "REVIEW_REQUIRED" | "REJECTED" | "ERROR" | "SPEC_ERROR")
+}
+
+fn malformed_meta_outcome(code: u8, reason: String, raw_report: Option<Json>) -> MetaRunOutcome {
+    MetaRunOutcome {
+        exit_code: code,
+        report_state: MetaReportState::Malformed(reason),
+        base_failed: false,
+        no_checks_executed: false,
+        survived_labels: Vec::new(),
+        non_waivable_failures: Vec::new(),
+        reach_warnings: 0,
+        reachability_over_budget: false,
+        vacuous: 0,
+        inconclusive: 0,
+        prop_failures: 0,
+        liveness_failures: 0,
+        raw_report,
+    }
+}
+
+fn decode_meta_report(
+    surface: MetaSurface,
+    code: u8,
+    stdout: &str,
+    raw_report: Option<Json>,
+) -> MetaRunOutcome {
+    let mut base_failed = false;
+    let mut no_checks_executed = false;
+    let mut survived_labels = Vec::new();
+    let mut non_waivable_failures = Vec::new();
+    let mut reach_warnings = 0usize;
+    let mut reachability_over_budget = false;
+    let mut vacuous = 0usize;
+    let mut inconclusive = 0usize;
+    let mut prop_failures = 0usize;
+    let mut liveness_failures = 0usize;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("[meta] FAIL: no ") {
+            no_checks_executed = true;
+        }
+        if let Some(rest) = trimmed.strip_prefix("[meta] Base spec: ") {
+            let st = rest.split(" (").next().unwrap_or(rest).trim();
+            if !st.is_empty() && st != "VERIFIED" {
+                base_failed = true;
+            }
+        }
+        if trimmed.starts_with("[meta] Summary:") {
+            if let Some(n) = parse_summary_kv(trimmed, "vacuous") {
+                vacuous = vacuous.max(n);
+            }
+            if let Some(n) = parse_summary_kv(trimmed, "inconclusive") {
+                inconclusive = inconclusive.max(n);
+            }
+            if let Some(n) = parse_summary_kv(trimmed, "reachability_warnings") {
+                reach_warnings = reach_warnings.max(n);
+            }
+            if trimmed.contains("reachability_over_budget=1") {
+                reachability_over_budget = true;
+            }
+        }
+    }
+
+    let malformed = |reason: String| malformed_meta_outcome(code, reason, raw_report.clone());
+
+    let Some(ref doc) = raw_report else {
+        return MetaRunOutcome {
+            exit_code: code,
+            report_state: MetaReportState::Absent,
+            base_failed,
+            no_checks_executed,
+            survived_labels,
+            non_waivable_failures,
+            reach_warnings,
+            reachability_over_budget,
+            vacuous,
+            inconclusive,
+            prop_failures,
+            liveness_failures,
+            raw_report: None,
+        };
+    };
+
+    if !matches!(doc, Json::Object(_)) {
+        return malformed("meta report JSON root must be an object".to_owned());
+    }
+
+    let Some(bs) = json_str(doc, "base_status") else {
+        return malformed("meta report missing string 'base_status'".to_owned());
+    };
+    if bs != "VERIFIED" {
+        base_failed = true;
+    }
+    if json_str(doc, "meta_status").as_deref() == Some("SKIPPED") {
+        base_failed = true;
+    }
+
+    // Restrict synthetic plugin failure envelopes strictly to the exact shape emitted by
+    // `cli/mod.rs` (3014-3049, 3254-3275): schema="xiryu-meta/v1", non-empty `domain`,
+    // `meta_status` in {"SKIPPED", "FAILED"}, and an EMPTY `mutants` array (Codex r3 H1).
+    let is_plugin_surface =
+        matches!(surface, MetaSurface::Tier1FrontendPlugin | MetaSurface::Tier2FrontendPlugin);
+    if is_plugin_surface && json_str(doc, "schema").as_deref() == Some("xiryu-meta/v1") {
+        let Some(dom) = json_str(doc, "domain") else {
+            return malformed("plugin meta envelope missing string 'domain'".to_owned());
+        };
+        if dom.trim().is_empty() {
+            return malformed("plugin meta envelope 'domain' must not be empty".to_owned());
+        }
+        let Some(meta_status) = json_str(doc, "meta_status") else {
+            return malformed("plugin meta envelope missing string 'meta_status'".to_owned());
+        };
+        let Some(mutants) = doc.get("mutants").and_then(Json::as_array) else {
+            return malformed("plugin meta envelope missing array 'mutants'".to_owned());
+        };
+        if !mutants.is_empty() {
+            return malformed(
+                "plugin meta failure envelope must have empty 'mutants' array".to_owned(),
+            );
+        }
+        match meta_status.as_str() {
+            "SKIPPED" => {
+                if bs == "VERIFIED" {
+                    return malformed(
+                        "plugin meta envelope has meta_status 'SKIPPED' with VERIFIED base_status"
+                            .to_owned(),
+                    );
+                }
+                base_failed = true;
+            }
+            "FAILED" => {
+                // Canonical producers emit `SKIPPED` whenever base_status is non-VERIFIED
+                // (cli/mod.rs:2941,3014 and 3177,3254), so `FAILED` with a known non-VERIFIED
+                // base_status (other than UNKNOWN fallback) is malformed (Codex r4 H1).
+                if bs != "VERIFIED" && bs != "UNKNOWN" {
+                    return malformed(format!(
+                        "plugin meta envelope has meta_status 'FAILED' with non-VERIFIED base_status '{bs}'"
+                    ));
+                }
+                no_checks_executed = true;
+            }
+            other => {
+                return malformed(format!(
+                    "plugin meta envelope has invalid meta_status '{other}' (expected SKIPPED or FAILED)"
+                ));
+            }
+        }
+        return MetaRunOutcome {
+            exit_code: code,
+            report_state: MetaReportState::Valid,
+            base_failed,
+            no_checks_executed,
+            survived_labels,
+            non_waivable_failures,
+            reach_warnings,
+            reachability_over_budget,
+            vacuous,
+            inconclusive,
+            prop_failures,
+            liveness_failures,
+            raw_report,
+        };
+    }
+
+    let validate_aux_array = |key: &str, failures: &mut usize| -> Result<usize, String> {
+        let Some(arr) = doc.get(key).and_then(Json::as_array) else {
+            return Err(format!("meta report missing required array '{key}'"));
+        };
+        for item in arr {
+            if json_str(item, "label").is_none() {
+                return Err(format!("meta report '{key}' entry missing string 'label'"));
+            }
+            let Some(st) = json_str(item, "status") else {
+                return Err(format!("meta report '{key}' entry missing string 'status'"));
+            };
+            // Match exact producer vocabularies (xry_meta.rs / decl_meta.rs; Codex r3 M1).
+            match key {
+                "property_strengthening" => {
+                    let allowed = item
+                        .get("allow_stronger")
+                        .and_then(Json::as_bool)
+                        .unwrap_or(false);
+                    match st.as_str() {
+                        "NON_TRIVIAL" | "REACHABLE" | "STRONGER_ALLOWED" => {}
+                        "STRENGTHENED_SURVIVED" | "ANTECEDENT_FAILURE" | "INCONCLUSIVE" => {
+                            if !allowed {
+                                *failures += 1;
+                            }
+                        }
+                        other => {
+                            return Err(format!(
+                                "meta report '{key}' has unrecognized status '{other}'"
+                            ));
+                        }
+                    }
+                }
+                "liveness_support" => match st.as_str() {
+                    "LIVENESS_REQUIRED" | "LIVENESS_TRIGGER_REQUIRED" | "REDUNDANT_ALLOWED" => {}
+                    "LIVENESS_REDUNDANT" | "VACUOUS" | "INCONCLUSIVE" => {
+                        *failures += 1;
+                    }
+                    other => {
+                        return Err(format!(
+                            "meta report '{key}' has unrecognized status '{other}'"
+                        ));
+                    }
+                },
+                _ => {}
+            }
+        }
+        Ok(arr.len())
+    };
+
+    match surface {
+        MetaSurface::Tier2NativeDomain => {
+            if json_str(doc, "schema").as_deref() != Some("xiryu-meta/v1") {
+                return malformed("Tier 2 native meta report missing schema 'xiryu-meta/v1'".to_owned());
+            }
+            if json_str(doc, "surface").as_deref() != Some("native_verified_domain") {
+                return malformed(
+                    "Tier 2 native meta report missing surface 'native_verified_domain'".to_owned(),
+                );
+            }
+            if json_str(doc, "domain").is_none() {
+                return malformed("Tier 2 native meta report missing string 'domain'".to_owned());
+            }
+            let Some(arr) = doc.get("mutants").and_then(Json::as_array) else {
+                return malformed("Tier 2 native meta report missing required array 'mutants'".to_owned());
+            };
+            let mut arr_vac = 0usize;
+            let mut arr_inc = 0usize;
+            for item in arr {
+                let Some(lbl) = json_str(item, "label") else {
+                    return malformed("Tier 2 native meta 'mutants' entry missing string 'label'".to_owned());
+                };
+                let Some(st) = json_str(item, "outcome") else {
+                    return malformed("Tier 2 native meta 'mutants' entry missing string 'outcome'".to_owned());
+                };
+                match st.as_str() {
+                    "KILLED" | "CAUGHT" => {}
+                    "SURVIVED" => survived_labels.push(lbl),
+                    "VACUOUS" => arr_vac += 1,
+                    "INCONCLUSIVE" => arr_inc += 1,
+                    s if is_non_waivable_native_outcome(s) => {
+                        non_waivable_failures.push(format!("{s}:{lbl}"));
+                    }
+                    other => {
+                        return malformed(format!(
+                            "Tier 2 native meta 'mutants' has unrecognized outcome '{other}'"
+                        ));
+                    }
+                }
+            }
+            vacuous = vacuous.max(arr_vac);
+            inconclusive = inconclusive.max(arr_inc);
+            if arr.is_empty() && !base_failed {
+                no_checks_executed = true;
+            }
+        }
+        MetaSurface::CoreXry | MetaSurface::Tier2FrontendPlugin => {
+            let Some(arr) = doc.get("weakening_mutants").and_then(Json::as_array) else {
+                return malformed("meta report missing required array 'weakening_mutants'".to_owned());
+            };
+            let mut arr_vac = 0usize;
+            let mut arr_inc = 0usize;
+            for item in arr {
+                let Some(lbl) = json_str(item, "label") else {
+                    return malformed("meta report 'weakening_mutants' entry missing string 'label'".to_owned());
+                };
+                let Some(st) = json_str(item, "status") else {
+                    return malformed("meta report 'weakening_mutants' entry missing string 'status'".to_owned());
+                };
+                match st.as_str() {
+                    "KILLED" | "CAUGHT" => {}
+                    "SURVIVED" => survived_labels.push(lbl),
+                    "UNDECIDED" => {
+                        non_waivable_failures.push(format!("UNDECIDED:{lbl}"));
+                    }
+                    "VACUOUS" => arr_vac += 1,
+                    "INCONCLUSIVE" => arr_inc += 1,
+                    other => {
+                        return malformed(format!(
+                            "meta report 'weakening_mutants' has unrecognized status '{other}'"
+                        ));
+                    }
+                }
+            }
+            vacuous = vacuous.max(arr_vac);
+            inconclusive = inconclusive.max(arr_inc);
+            let prop_len = match validate_aux_array("property_strengthening", &mut prop_failures) {
+                Ok(n) => n,
+                Err(e) => return malformed(e),
+            };
+            let liv_len = match validate_aux_array("liveness_support", &mut liveness_failures) {
+                Ok(n) => n,
+                Err(e) => return malformed(e),
+            };
+            if arr.is_empty() && prop_len == 0 && liv_len == 0 && !base_failed {
+                no_checks_executed = true;
+            }
+        }
+        MetaSurface::Declarative | MetaSurface::Tier1FrontendPlugin => {
+            if json_str(doc, "domain").is_none() {
+                return malformed("declarative meta report missing string 'domain'".to_owned());
+            }
+            let Some(arr) = doc.get("weakening_mutants").and_then(Json::as_array) else {
+                return malformed("meta report missing required array 'weakening_mutants'".to_owned());
+            };
+            let mut arr_vac = 0usize;
+            let mut arr_inc = 0usize;
+            for item in arr {
+                let Some(lbl) = json_str(item, "label") else {
+                    return malformed("meta report 'weakening_mutants' entry missing string 'label'".to_owned());
+                };
+                let Some(st) = json_str(item, "status") else {
+                    return malformed("meta report 'weakening_mutants' entry missing string 'status'".to_owned());
+                };
+                match st.as_str() {
+                    "KILLED" | "CAUGHT" | "ASSUME_REQUIRED" | "REDUNDANT_ALLOWED" => {}
+                    "SURVIVED" => survived_labels.push(lbl),
+                    "VACUOUS" => arr_vac += 1,
+                    "INCONCLUSIVE" => arr_inc += 1,
+                    "UNDECIDED" | "REVIEW_REQUIRED" | "REJECTED" | "ERROR" | "SPEC_ERROR" => {
+                        non_waivable_failures.push(format!("{st}:{lbl}"));
+                    }
+                    other => {
+                        return malformed(format!(
+                            "meta report 'weakening_mutants' has unrecognized status '{other}'"
+                        ));
+                    }
+                }
+            }
+            vacuous = vacuous.max(arr_vac);
+            inconclusive = inconclusive.max(arr_inc);
+            let prop_len = match validate_aux_array("property_strengthening", &mut prop_failures) {
+                Ok(n) => n,
+                Err(e) => return malformed(e),
+            };
+            let liv_len = match validate_aux_array("liveness_support", &mut liveness_failures) {
+                Ok(n) => n,
+                Err(e) => return malformed(e),
+            };
+            if arr.is_empty() && prop_len == 0 && liv_len == 0 && !base_failed {
+                no_checks_executed = true;
+            }
+        }
+    }
+
+    MetaRunOutcome {
+        exit_code: code,
+        report_state: MetaReportState::Valid,
+        base_failed,
+        no_checks_executed,
+        survived_labels,
+        non_waivable_failures,
+        reach_warnings,
+        reachability_over_budget,
+        vacuous,
+        inconclusive,
+        prop_failures,
+        liveness_failures,
+        raw_report,
+    }
+}
+
+struct HostMetaRunner<'a> {
+    exe: &'a Path,
+    entry: &'a ContractEntry,
+    tmp: &'a TempDirGuard,
+}
+
+impl MetaRunner for HostMetaRunner<'_> {
+    fn run_meta(
+        &self,
+        contract: &str,
+        cfg: &MetaGateConfig,
+        surface: MetaSurface,
+    ) -> Result<MetaRunOutcome, GroundingError> {
+        let safe_name: String = contract
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+            .collect();
+        let json_path = self.tmp.path().join(format!("{safe_name}.meta.json"));
+        let _ = fs::remove_file(&json_path);
+
+        let mut args = vec!["meta".to_owned()];
+        push_domain_or_plugin_args(&mut args, self.entry);
+        if cfg.strict {
+            args.push("--strict".to_owned());
+        }
+        if cfg.include_synthetic {
+            args.push("--include-synthetic".to_owned());
+        }
+        if let Some(d) = cfg.depth {
+            args.push("--depth".to_owned());
+            args.push(d.to_string());
+        }
+        args.push("--json-out".to_owned());
+        args.push(json_path.to_string_lossy().into_owned());
+        args.push(self.entry.spec.to_string_lossy().into_owned());
+
+        let (code, stdout, _stderr) = run_subcommand(self.exe, &args).map_err(|e| {
+            GroundingError::RunnerFailed {
+                section: "meta",
+                detail: e.line(),
+            }
+        })?;
+
+        let raw_report = match fs::read_to_string(&json_path) {
+            Ok(text) => match parse_single_json(&text) {
+                Some(doc) => Some(doc),
+                None => {
+                    return Ok(MetaRunOutcome {
+                        exit_code: code,
+                        report_state: MetaReportState::Malformed(
+                            "meta report file is not valid JSON".to_owned(),
+                        ),
+                        base_failed: false,
+                        no_checks_executed: false,
+                        survived_labels: Vec::new(),
+                        non_waivable_failures: Vec::new(),
+                        reach_warnings: 0,
+                        reachability_over_budget: false,
+                        vacuous: 0,
+                        inconclusive: 0,
+                        prop_failures: 0,
+                        liveness_failures: 0,
+                        raw_report: None,
+                    });
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Ok(MetaRunOutcome {
+                    exit_code: code,
+                    report_state: MetaReportState::Malformed(format!(
+                        "cannot read meta report file: {e}"
+                    )),
+                    base_failed: false,
+                    no_checks_executed: false,
+                    survived_labels: Vec::new(),
+                    non_waivable_failures: Vec::new(),
+                    reach_warnings: 0,
+                    reachability_over_budget: false,
+                    vacuous: 0,
+                    inconclusive: 0,
+                    prop_failures: 0,
+                    liveness_failures: 0,
+                    raw_report: None,
+                });
+            }
+        };
+
+        Ok(decode_meta_report(surface, code, &stdout, raw_report))
+    }
+}
+
+struct HostConformanceRunner<'a> {
+    entry: &'a ContractEntry,
+    tmp: &'a TempDirGuard,
+}
+
+impl ConformanceRunner for HostConformanceRunner<'_> {
+    fn run_conformance(
+        &self,
+        contract: &str,
+        cfg: &ConformanceGateConfig,
+        _surface: ConformanceSurface,
+        warning_line: &str,
+    ) -> Result<ConformanceRunOutcome, GroundingError> {
+        // Emit the single warning line generated once by ContractGroundingEngine::run_conformance_gate (L3).
+        eprintln!("{warning_line}");
+
+        let safe_name: String = contract
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+            .collect();
+        let json_path = self.tmp.path().join(format!("{safe_name}.conformance.json"));
+        let _ = fs::remove_file(&json_path);
+
+        let args = conformance_cmd::Args {
+            files: vec![
+                self.entry.spec.to_string_lossy().into_owned(),
+                cfg.obs.to_string_lossy().into_owned(),
+            ],
+            domain: self.entry.effective_domain.clone(),
+            cmd: None,
+            cmd_argv: Some(cfg.cmd.clone()),
+            plan: cfg.plan.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            timeout: Some(cfg.timeout_ms as f64 / 1000.0),
+            coverage: cfg.require_action_coverage,
+            json_out: Some(json_path.to_string_lossy().into_owned()),
+            json: false,
+            ..Default::default()
+        };
+
+        let registry = default_verified_domain_registry();
+        match conformance_cmd::run_with_registry(&args, &registry) {
+            Ok((code, text)) => {
+                let raw_report = fs::read_to_string(&json_path)
+                    .ok()
+                    .and_then(|s| parse_single_json(&s));
+                let summary = text
+                    .lines()
+                    .rev()
+                    .find(|l| l.trim_start().starts_with("[conformance] Result:"))
+                    .map(|l| one_line(l.trim()))
+                    .or_else(|| first_nonempty_line(&text))
+                    .unwrap_or_else(|| format!("conformance exited {code}"));
+                Ok(ConformanceRunOutcome {
+                    exit_code: code,
+                    summary,
+                    raw_report,
+                })
+            }
+            Err(err) => Ok(ConformanceRunOutcome {
+                exit_code: 2,
+                summary: one_line(&format!("{err:?}")),
+                raw_report: None,
+            }),
+        }
+    }
+}
+
+struct HostSourceExtractorPort;
+
+impl SourceExtractorPort for HostSourceExtractorPort {
+    fn extract_and_read_target(
+        &self,
+        cfg: &ExtractedSourceConfig,
+        effective_target: &Path,
+    ) -> Result<ExtractedArtifacts, GroundingError> {
+        let extractor_name = cfg.extractor.as_str();
+        if !effective_target.is_file() {
+            return Err(GroundingError::MissingTarget {
+                path: effective_target.to_path_buf(),
+            });
+        }
+        let committed_text = fs::read_to_string(effective_target).map_err(|e| {
+            GroundingError::ExtractionFailed {
+                extractor: extractor_name,
+                detail: format!("cannot read target {}: {e}", effective_target.display()),
+            }
+        })?;
+
+        let extracted_text = if cfg.extractor.is_config() {
+            let src = &cfg.inputs[0];
+            if !src.is_file() {
+                return Err(GroundingError::MissingSource { path: src.clone() });
+            }
+            let src_text = fs::read_to_string(src).map_err(|e| {
+                GroundingError::ExtractionFailed {
+                    extractor: extractor_name,
+                    detail: format!("cannot read source {}: {e}", src.display()),
+                }
+            })?;
+            let filename = src
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let (dsl, warnings) = extract_config_with_warnings(
+                &src_text,
+                extractor_name,
+                &filename,
+                cfg.max_replicas.unwrap_or(4),
+                cfg.emit_pools.unwrap_or(false),
+                cfg.ignore_kind.as_deref().unwrap_or(&[]),
+            )
+            .map_err(|e| GroundingError::ExtractionFailed {
+                extractor: extractor_name,
+                detail: e.0,
+            })?;
+            for w in warnings {
+                eprintln!("{}", one_line(&w));
+            }
+            dsl
+        } else {
+            let mut input_strs = Vec::with_capacity(cfg.inputs.len());
+            for src in &cfg.inputs {
+                if !src.is_file() && !src.is_dir() {
+                    return Err(GroundingError::MissingSource { path: src.clone() });
+                }
+                input_strs.push(src.to_string_lossy().into_owned());
+            }
+            if let Some(rel) = &cfg.releases {
+                if !rel.is_file() {
+                    return Err(GroundingError::MissingSource { path: rel.clone() });
+                }
+            }
+            extract_sql_migration(
+                &input_strs,
+                StdinSource::Forbidden,
+                Some(extractor_name),
+                cfg.releases.as_deref(),
+                cfg.allow_rollback.unwrap_or(false),
+                cfg.horizon,
+                None,
+                None,
+            )
+            .map_err(|e| GroundingError::ExtractionFailed {
+                extractor: extractor_name,
+                detail: e.0,
+            })?
+        };
+
+        Ok(ExtractedArtifacts {
+            extracted_text,
+            committed_text,
+            target_label: effective_target.display().to_string(),
+        })
+    }
+}
+
+fn grounding_to_check_result(
+    c: &ContractEntry,
+    res: GroundingCheckResult,
+    scope: String,
+    unmodeled: String,
+) -> CheckResult {
+    let assurance = res
+        .report
+        .as_ref()
+        .and_then(|r| json_str(r, "assurance"))
+        .filter(|s| !s.is_empty());
+    CheckResult {
+        kind: res.kind.to_owned(),
+        status: res.status.to_owned(),
+        exit_code: res.exit_code,
+        assurance,
+        scope,
+        unmodeled,
+        detail: one_line(&res.detail),
+        code_refs: c.code_refs.clone(),
+        report: res.report,
+    }
+}
+
+fn run_meta_gate_check(
+    exe: &Path,
+    c: &ContractEntry,
+    tmp: &TempDirGuard,
+    engine: &DefaultContractGroundingEngine,
+) -> Result<CheckResult, CliErr> {
+    let cfg = c.meta.as_ref().unwrap();
+    let surface = c
+        .meta_surface
+        .ok_or_else(|| CliErr::msg(format!("contract {:?}: missing resolved meta surface", c.name)))?;
+    let runner = HostMetaRunner { exe, entry: c, tmp };
+    let scope = "model mutation audit via xiryu meta (weakening mutants against modeled properties)".to_owned();
+    let unmodeled = "surviving mutants outside weakening rules, unmodeled requirements, and deployed code".to_owned();
+    let res = match engine.run_meta_gate(&c.name, cfg, surface, &runner) {
+        Ok(r) => r,
+        Err(e) => {
+            let code = e.exit_code();
+            let status = if code == 4 { "REJECTED" } else { "ERROR" };
+            return Ok(CheckResult {
+                kind: "meta".to_owned(),
+                status: status.to_owned(),
+                exit_code: code,
+                assurance: None,
+                scope,
+                unmodeled,
+                detail: one_line(&e.to_string()),
+                code_refs: c.code_refs.clone(),
+                report: None,
+            });
+        }
+    };
+    for w in &res.warnings {
+        eprintln!("{}", one_line(w));
+    }
+    Ok(grounding_to_check_result(c, res, scope, unmodeled))
+}
+
+fn run_conformance_gate_check(
+    c: &ContractEntry,
+    allow_exec: bool,
+    tmp: &TempDirGuard,
+    engine: &DefaultContractGroundingEngine,
+) -> Result<CheckResult, CliErr> {
+    let cfg = c.conformance.as_ref().unwrap();
+    let surface = c.conformance_surface;
+    let runner = HostConformanceRunner { entry: c, tmp };
+    // Single warning owner (contract_grounding_spec [Q2]/L3): run_conformance_gate calls
+    // unsandboxed_conformance_warning() once and passes it into HostConformanceRunner,
+    // which emits it to stderr strictly before spawn; res.warnings is not printed again.
+    let res = engine
+        .run_conformance_gate(&c.name, cfg, surface, allow_exec, &runner)
+        .map_err(|e| CliErr::msg(e.to_string()))?;
+    Ok(grounding_to_check_result(
+        c,
+        res,
+        "bounded dynamic conformance run over xiryu-stdio/v1 (not a proof of all runs)".to_owned(),
+        "unexplored inputs/interleavings, internal unmapped state, and unsandboxed external driver behavior".to_owned(),
+    ))
+}
+
+fn run_extracted_source_gate_check(
+    c: &ContractEntry,
+    engine: &DefaultContractGroundingEngine,
+) -> Result<CheckResult, CliErr> {
+    let cfg = c.extracted_source.as_ref().unwrap();
+    let port = HostSourceExtractorPort;
+    let scope = "deterministic source-to-model re-extraction diff (\\r\\n -> \\n only; comments/pragmas preserved)".to_owned();
+    let unmodeled = "runtime behavior outside extracted config/SQL artifacts and extractor blind spots".to_owned();
+    let res = match engine.run_extracted_source_gate(&c.spec, cfg, &port) {
+        Ok(r) => r,
+        Err(e) => {
+            // Convert extraction errors to an ERROR CheckResult so JSON/evidence/SARIF/Markdown
+            // artifacts are still emitted with extraction_verified=false (Codex M3).
+            return Ok(CheckResult {
+                kind: "extracted_source".to_owned(),
+                status: "ERROR".to_owned(),
+                exit_code: e.exit_code(),
+                assurance: None,
+                scope,
+                unmodeled,
+                detail: one_line(&e.to_string()),
+                code_refs: c.code_refs.clone(),
+                report: None,
+            });
+        }
+    };
+    for w in &res.warnings {
+        eprintln!("{}", one_line(w));
+    }
+    Ok(grounding_to_check_result(c, res, scope, unmodeled))
+}
+
 fn build_report_json(
     manifest: &ContractManifest,
     base_ref: Option<&str>,
@@ -1035,6 +1795,7 @@ fn build_report_json(
                 ("code_refs".into(), str_list(&r.code_refs)),
                 ("status".into(), s(&r.status)),
                 ("exit_code".into(), Json::Int(r.exit_code as i64)),
+                ("grounding".into(), r.grounding.to_json()),
                 ("checks".into(), Json::Array(checks_json)),
                 ("evidence".into(), r.evidence.clone().unwrap_or(Json::Null)),
             ]);
@@ -1098,6 +1859,10 @@ fn build_evidence_envelope(
                 ("diff_status".into(), find_status("diff")),
                 ("judgment_status".into(), find_status("judgment")),
                 ("trace_check_status".into(), find_status("trace_check")),
+                ("meta_status".into(), find_status("meta")),
+                ("conformance_status".into(), find_status("conformance")),
+                ("extracted_source_status".into(), find_status("extracted_source")),
+                ("grounding".into(), r.grounding.to_json()),
                 ("evidence".into(), r.evidence.clone().unwrap_or(Json::Null)),
             ]);
             Json::Object(fields)
@@ -1131,6 +1896,9 @@ fn aggregate_scope_and_unmodeled(
         unm_set.insert("behavioral diff and judgment baseline tampering check not run (--base-ref omitted)".to_owned());
     }
     for r in runs {
+        if let Some(note) = r.grounding.markdown_note() {
+            unm_set.insert(format!("{}: {note}", r.name));
+        }
         for c in &r.checks {
             if !c.unmodeled.is_empty() && c.unmodeled != "unspecified" {
                 unm_set.insert(format!("{}/{}: {}", r.name, c.kind, c.unmodeled));
@@ -1174,6 +1942,25 @@ fn build_markdown(
             ));
         }
     }
+    out.push_str("\n### Grounding\n\n");
+    out.push_str("| Contract | Meta audited | Runtime grounding | Extraction verified | Notes |\n");
+    out.push_str("| :--- | :---: | :--- | :---: | :--- |\n");
+    for r in runs {
+        let ext_s = match r.grounding.extraction_verified {
+            Some(true) => "true",
+            Some(false) => "false",
+            None => "null",
+        };
+        let note = r.grounding.markdown_note().unwrap_or("-");
+        out.push_str(&format!(
+            "| `{}` | `{}` | `{}` | `{}` | {} |\n",
+            r.name.replace('|', "/"),
+            r.grounding.model_mutation_audited,
+            r.grounding.runtime_grounding.as_str(),
+            ext_s,
+            note
+        ));
+    }
     out.push_str(&format!("\n- **Scope**: {scope}\n"));
     out.push_str(&format!("- **Unmodeled**: {unmodeled}\n"));
     out
@@ -1194,6 +1981,21 @@ fn print_text_report(
     }
     for r in runs {
         println!("[contract] === {} ({}) ===", r.name, r.spec);
+        let ext_s = match r.grounding.extraction_verified {
+            Some(true) => "true",
+            Some(false) => "false",
+            None => "null",
+        };
+        let gnote = r
+            .grounding
+            .markdown_note()
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default();
+        println!(
+            "[contract]   Grounding: model_mutation_audited={} runtime_grounding={} extraction_verified={ext_s}{gnote}",
+            r.grounding.model_mutation_audited,
+            r.grounding.runtime_grounding.as_str()
+        );
         for c in &r.checks {
             let tag = if c.exit_code == 0 { "OK" } else { "FAIL" };
             println!("[contract]   {tag} {}: {} (exit {})", c.kind, c.status, c.exit_code);
@@ -1270,6 +2072,19 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
         return CliErr::msg(m).print_and_exit();
     }
 
+    // Fail closed before spawning anything if any contract declares [contract.conformance] without --allow-exec.
+    if !parsed.allow_exec {
+        if let Some(c) = manifest.contracts.iter().find(|c| c.conformance.is_some()) {
+            return CliErr::msg(
+                GroundingError::ExecNotAllowed {
+                    contract: c.name.clone(),
+                }
+                .to_string(),
+            )
+            .print_and_exit();
+        }
+    }
+
     let toplevel = if let Some(bref) = &parsed.base_ref {
         let Some(top) = git_repo_toplevel(&manifest.path) else {
             return CliErr::msg(format!(
@@ -1301,10 +2116,12 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
         None
     };
 
+    let grounding_engine = DefaultContractGroundingEngine;
     let mut runs = Vec::with_capacity(manifest.contracts.len());
     let mut overall_code = 0u8;
     for c in &manifest.contracts {
         let mut checks = Vec::new();
+        let mut grounding_inputs = GroundingInputs::default();
         let (check_res, evidence) = match run_spec_check(&exe, c) {
             Ok(v) => v,
             Err(e) => return e.print_and_exit(),
@@ -1342,10 +2159,42 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
         }
         if c.trace_check.is_some() {
             match run_trace_check(&exe, c) {
-                Ok(r) => checks.push(r),
+                Ok(r) => {
+                    grounding_inputs.trace_check_exit = Some(r.exit_code);
+                    checks.push(r);
+                }
                 Err(e) => return e.print_and_exit(),
             }
         }
+        if c.meta.is_some() {
+            match run_meta_gate_check(&exe, c, &tmp, &grounding_engine) {
+                Ok(r) => {
+                    grounding_inputs.meta_exit = Some(r.exit_code);
+                    checks.push(r);
+                }
+                Err(e) => return e.print_and_exit(),
+            }
+        }
+        if c.conformance.is_some() {
+            match run_conformance_gate_check(c, parsed.allow_exec, &tmp, &grounding_engine) {
+                Ok(r) => {
+                    grounding_inputs.conformance_exit = Some(r.exit_code);
+                    checks.push(r);
+                }
+                Err(e) => return e.print_and_exit(),
+            }
+        }
+        if c.extracted_source.is_some() {
+            match run_extracted_source_gate_check(c, &grounding_engine) {
+                Ok(r) => {
+                    grounding_inputs.extracted_source_exit = Some(r.exit_code);
+                    checks.push(r);
+                }
+                Err(e) => return e.print_and_exit(),
+            }
+        }
+
+        let grounding = grounding_engine.derive_grounding_state(grounding_inputs);
 
         // Propagate merged code_refs onto failed/drifted checks so every alert points to code.
         for ck in &mut checks {
@@ -1370,6 +2219,7 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
             status: result_label(contract_code).to_owned(),
             exit_code: contract_code,
             checks,
+            grounding,
             evidence,
         });
     }
@@ -1522,6 +2372,7 @@ mod tests {
                 code_refs: vec!["src/pay.rs".into()],
                 report: None,
             }],
+            grounding: DefaultContractGroundingEngine.derive_grounding_state(GroundingInputs::default()),
             evidence: None,
         }];
         let (scope, unmodeled) = aggregate_scope_and_unmodeled(None, &runs);
@@ -1542,5 +2393,204 @@ mod tests {
         assert!(parse_check_args(&args2).is_err());
         assert!(verify_git_ref(Path::new("."), "--all").is_err());
         assert!(verify_git_ref(Path::new("."), "-x").is_err());
+    }
+
+    #[test]
+    fn decode_meta_report_strictly_validates_surfaces_and_non_waivable_failures() {
+        // CoreXry: UNDECIDED is non-waivable even when SURVIVED is waived (H1).
+        let core_json = parse_single_json(
+            r#"{"base_status":"VERIFIED","weakening_mutants":[{"label":"A","status":"SURVIVED"},{"label":"B","status":"UNDECIDED"}],"property_strengthening":[],"liveness_support":[]}"#,
+        )
+        .unwrap();
+        let out = decode_meta_report(MetaSurface::CoreXry, 1, "", Some(core_json));
+        assert_eq!(out.report_state, MetaReportState::Valid);
+        assert_eq!(out.survived_labels, vec!["A"]);
+        assert_eq!(out.non_waivable_failures, vec!["UNDECIDED:B"]);
+
+        // Missing aux arrays on CoreXry / Declarative -> Malformed (H2).
+        let missing_aux = parse_single_json(
+            r#"{"domain":"workflow","base_status":"VERIFIED","weakening_mutants":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Declarative, 0, "", Some(missing_aux)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+
+        // Empty valid report sets no_checks_executed=true (H2).
+        let empty_decl = parse_single_json(
+            r#"{"domain":"workflow","base_status":"VERIFIED","weakening_mutants":[],"property_strengthening":[],"liveness_support":[]}"#,
+        )
+        .unwrap();
+        let empty_out = decode_meta_report(MetaSurface::Declarative, 0, "", Some(empty_decl));
+        assert_eq!(empty_out.report_state, MetaReportState::Valid);
+        assert!(empty_out.no_checks_executed);
+
+        // Absent report stays Absent on all codes (engine enforces 0/1 -> ERROR 2, 2/3/4 preserved).
+        assert_eq!(
+            decode_meta_report(MetaSurface::Declarative, 0, "", None).report_state,
+            MetaReportState::Absent
+        );
+        assert_eq!(
+            decode_meta_report(MetaSurface::Tier2NativeDomain, 4, "", None).report_state,
+            MetaReportState::Absent
+        );
+
+        // Malformed structure stays Malformed even on exit 3/4 (beats INCONCLUSIVE/REJECTED).
+        let bad_status = parse_single_json(
+            r#"{"domain":"workflow","base_status":"VERIFIED","weakening_mutants":[{"label":"A","status":"MYSTERY"}],"property_strengthening":[],"liveness_support":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Declarative, 4, "", Some(bad_status.clone())).report_state,
+            MetaReportState::Malformed(_)
+        ));
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Declarative, 3, "", Some(bad_status)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+
+        // Tier2NativeDomain requires schema/surface/domain/base_status/mutants; REVIEW_REQUIRED is non-waivable.
+        let t2_json = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","surface":"native_verified_domain","domain":"sql_migration","base_status":"VERIFIED","mutants":[{"label":"m1","outcome":"SURVIVED"},{"label":"m2","outcome":"REVIEW_REQUIRED"}]}"#,
+        )
+        .unwrap();
+        let t2_out = decode_meta_report(MetaSurface::Tier2NativeDomain, 1, "", Some(t2_json));
+        assert_eq!(t2_out.report_state, MetaReportState::Valid);
+        assert_eq!(t2_out.survived_labels, vec!["m1"]);
+        assert_eq!(t2_out.non_waivable_failures, vec!["REVIEW_REQUIRED:m2"]);
+
+        let t2_bad_outcome = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","surface":"native_verified_domain","domain":"sql_migration","base_status":"VERIFIED","mutants":[{"label":"m1","outcome":"UNKNOWN"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Tier2NativeDomain, 0, "", Some(t2_bad_outcome)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+
+        // Unexpected exit code passed through for engine to turn into ERROR exit 2 (H2).
+        let weird = decode_meta_report(MetaSurface::Declarative, 9, "", None);
+        assert_eq!(weird.exit_code, 9);
+        assert_eq!(weird.report_state, MetaReportState::Absent);
+
+        // Plugin synthetic failure envelopes: valid SKIPPED/FAILED pass; forged non-empty/missing-domain fail closed (r3 H1).
+        let forged_nonempty = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","domain":"p","base_status":"VERIFIED","meta_status":"FAILED","mutants":[{"outcome":"SURVIVED"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Tier1FrontendPlugin, 0, "", Some(forged_nonempty)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+        let forged_no_domain = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","base_status":"VERIFIED","meta_status":"FAILED","mutants":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Tier2FrontendPlugin, 0, "", Some(forged_no_domain)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+        let forged_skipped_verified = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","domain":"p","base_status":"VERIFIED","meta_status":"SKIPPED","mutants":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Tier1FrontendPlugin, 1, "", Some(forged_skipped_verified)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+        let valid_skipped = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","domain":"p","base_status":"VIOLATION","meta_status":"SKIPPED","mutants":[]}"#,
+        )
+        .unwrap();
+        let vs_out = decode_meta_report(MetaSurface::Tier2FrontendPlugin, 1, "", Some(valid_skipped));
+        assert_eq!(vs_out.report_state, MetaReportState::Valid);
+        assert!(vs_out.base_failed);
+        let forged_failed_nonverified = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","domain":"p","base_status":"VIOLATION","meta_status":"FAILED","mutants":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Tier1FrontendPlugin, 1, "", Some(forged_failed_nonverified.clone())).report_state,
+            MetaReportState::Malformed(_)
+        ));
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Tier2FrontendPlugin, 1, "", Some(forged_failed_nonverified)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+        let valid_failed = parse_single_json(
+            r#"{"schema":"xiryu-meta/v1","domain":"p","base_status":"VERIFIED","meta_status":"FAILED","mutants":[]}"#,
+        )
+        .unwrap();
+        let vf_out = decode_meta_report(MetaSurface::Tier1FrontendPlugin, 1, "", Some(valid_failed));
+        assert_eq!(vf_out.report_state, MetaReportState::Valid);
+        assert!(vf_out.no_checks_executed);
+
+        // Exact aux producer statuses accepted; generic non-producer statuses rejected (r3 M1).
+        let aux_ok = parse_single_json(
+            r#"{"domain":"workflow","base_status":"VERIFIED","weakening_mutants":[{"label":"w","status":"CAUGHT"}],"property_strengthening":[{"label":"p1","status":"STRONGER_ALLOWED","allow_stronger":true},{"label":"p2","status":"STRENGTHENED_SURVIVED","allow_stronger":false}],"liveness_support":[{"label":"l1","status":"LIVENESS_REQUIRED"},{"label":"l2","status":"LIVENESS_TRIGGER_REQUIRED"},{"label":"l3","status":"LIVENESS_REDUNDANT"}]}"#,
+        )
+        .unwrap();
+        let aux_out = decode_meta_report(MetaSurface::Declarative, 1, "", Some(aux_ok));
+        assert_eq!(aux_out.report_state, MetaReportState::Valid);
+        assert_eq!(aux_out.prop_failures, 1);
+        assert_eq!(aux_out.liveness_failures, 1);
+
+        let aux_generic = parse_single_json(
+            r#"{"domain":"workflow","base_status":"VERIFIED","weakening_mutants":[],"property_strengthening":[{"label":"p","status":"PASS"}],"liveness_support":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            decode_meta_report(MetaSurface::Declarative, 0, "", Some(aux_generic)).report_state,
+            MetaReportState::Malformed(_)
+        ));
+    }
+
+    #[test]
+    fn manifest_infers_sql_migration_and_rejects_non_k8s_ignore_kind() {
+        let dir = TempDirGuard::new("xiryu-contract-r2").unwrap();
+        let sqlm = dir.path().join("m.sqlm");
+        fs::write(&sqlm, "mode bmc\n").unwrap();
+        let compose = dir.path().join("compose.yml");
+        fs::write(&compose, "services: {}\n").unwrap();
+        let mpath = dir.path().join("xiryu-contract.toml");
+
+        // Implicit .sqlm infers Tier2NativeDomain, propagates effective_domain, allows capability, rejects depth and trace_check (H3/r3 H2).
+        let implicit_ok = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"s\"\nspec = \"m.sqlm\"\n[contract.capability]\ncapabilities = [\"expand\"]\n[contract.meta]\ninclude_synthetic = true\n";
+        let parsed = parse_manifest_str(implicit_ok, &mpath, dir.path()).unwrap();
+        assert!(parsed.contracts[0].is_native_verified_domain);
+        assert_eq!(parsed.contracts[0].effective_domain.as_deref(), Some("sql_migration"));
+        assert_eq!(parsed.contracts[0].meta_surface, Some(MetaSurface::Tier2NativeDomain));
+        assert_eq!(parsed.contracts[0].conformance_surface, ConformanceSurface::Tier2NativeDomain);
+        let mut args = Vec::new();
+        push_domain_or_plugin_args(&mut args, &parsed.contracts[0]);
+        assert_eq!(args, vec!["--domain", "sql_migration"]);
+
+        // Malformed reports fail closed on every exit code (0/1/2/3/4); Absent preserved on 2/3/4 only (r3 M2).
+        for c in [0u8, 1, 2, 3, 4] {
+            let bad = parse_single_json(r#"{"base_status":123}"#).unwrap();
+            assert!(matches!(
+                decode_meta_report(MetaSurface::CoreXry, c, "", Some(bad)).report_state,
+                MetaReportState::Malformed(_)
+            ));
+            assert_eq!(
+                decode_meta_report(MetaSurface::CoreXry, c, "", None).report_state,
+                MetaReportState::Absent
+            );
+        }
+
+        let implicit_trace = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"s\"\nspec = \"m.sqlm\"\n[contract.trace_check]\nlog = \"compose.yml\"\n";
+        let trace_err = parse_manifest_str(implicit_trace, &mpath, dir.path()).unwrap_err();
+        assert!(trace_err.contains("trace_check"), "got: {trace_err}");
+
+        let implicit_depth = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"s\"\nspec = \"m.sqlm\"\n[contract.meta]\ndepth = 2\n";
+        assert!(parse_manifest_str(implicit_depth, &mpath, dir.path()).is_err());
+
+        // ignore_kind = [] rejected on compose and postgres (M4).
+        let compose_ik = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"c\"\nspec = \"m.sqlm\"\n[contract.extracted_source]\nextractor = \"compose\"\ninputs = [\"compose.yml\"]\nignore_kind = []\n";
+        assert!(parse_manifest_str(compose_ik, &mpath, dir.path()).is_err());
+
+        let sql_ik = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"c\"\nspec = \"m.sqlm\"\n[contract.extracted_source]\nextractor = \"postgres\"\ninputs = [\"compose.yml\"]\nignore_kind = []\n";
+        assert!(parse_manifest_str(sql_ik, &mpath, dir.path()).is_err());
     }
 }

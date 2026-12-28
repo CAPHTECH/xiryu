@@ -6,6 +6,8 @@ pub mod cnf;
 pub mod conformance;
 pub mod compose;
 pub mod config_extract;
+pub mod contract_grounding_impl;
+pub mod contract_grounding_spec;
 pub mod decl;
 pub mod decl_meta;
 pub mod ending;

@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 use xiryu_decl_ir::toml::{parse_toml, TomlVal as T};
 
 use crate::cli::tools::{is_declarative_domain_arg, printable_str, CliErr};
+use crate::contract_grounding_impl::DefaultContractGroundingEngine;
+use crate::contract_grounding_spec::{
+    ConformanceGateConfig, ConformanceSurface, ContractGroundingEngine, ExtractedSourceConfig,
+    ExtractedSourceExtractor, MetaGateConfig, MetaSurface, DEFAULT_CONFORMANCE_TIMEOUT_MS,
+};
+use crate::frontend_plugin_stdio::{load_manifest as load_plugin_manifest, PluginManifest};
+use crate::verified_domain_registry::{default_verified_domain_registry, resolve_verified_domain};
 use crate::verified_domain_spec::VerifiedDomainRegistry;
 
 pub const CONTRACT_SCHEMA: &str = "xiryu-contract/v1";
@@ -68,15 +75,24 @@ pub(super) struct ContractEntry {
     pub frontend_plugin: Option<PathBuf>,
     /// Normalized manifest-declared `frontend_plugin` value (for baseline selection-change detection).
     pub raw_frontend_plugin: Option<String>,
-    /// True when `domain` names a built-in native Tier 2 `VerifiedDomain` (e.g. `sql_migration`).
+    /// True when `domain` names a built-in native Tier 2 `VerifiedDomain` (explicit or inferred from `.sqlm`).
     #[allow(dead_code)]
     pub is_native_verified_domain: bool,
+    /// Effective domain passed to native runners (equals `domain`, or inferred Tier 2 name such as `"sql_migration"` for `.sqlm`).
+    pub effective_domain: Option<String>,
+    /// Pre-resolved surface for `[contract.meta]` (avoids reloading plugin manifests in Phase C host).
+    pub meta_surface: Option<MetaSurface>,
+    /// Pre-resolved surface for `[contract.conformance]`.
+    pub conformance_surface: ConformanceSurface,
     pub code_refs: Vec<String>,
     pub capability: Option<CapabilityCfg>,
     pub structure: Option<StructureCfg>,
     pub diff: Option<DiffCfg>,
     pub judgment: Option<JudgmentCfg>,
     pub trace_check: Option<TraceCheckCfg>,
+    pub meta: Option<MetaGateConfig>,
+    pub conformance: Option<ConformanceGateConfig>,
+    pub extracted_source: Option<ExtractedSourceConfig>,
 }
 
 #[derive(Debug, Clone)]
@@ -115,6 +131,36 @@ impl ContractManifest {
                 out.push(tc.log.clone());
                 if let Some(m) = &tc.map {
                     out.push(m.clone());
+                }
+            }
+            if let Some(conf) = &c.conformance {
+                out.push(conf.obs.clone());
+                if let Some(p) = &conf.plan {
+                    out.push(p.clone());
+                }
+            }
+            if let Some(ext) = &c.extracted_source {
+                for input in &ext.inputs {
+                    out.push(input.clone());
+                    if input.is_dir() {
+                        if let Ok(entries) = fs::read_dir(input) {
+                            for entry in entries.flatten() {
+                                let p = entry.path();
+                                if p.extension()
+                                    .and_then(|e| e.to_str())
+                                    .is_some_and(|e| e.eq_ignore_ascii_case("sql"))
+                                {
+                                    out.push(p);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(t) = &ext.target {
+                    out.push(t.clone());
+                }
+                if let Some(r) = &ext.releases {
+                    out.push(r.clone());
                 }
             }
         }
@@ -233,6 +279,48 @@ fn read_str_list(t: &T, at: &str, key: &str) -> Result<Vec<String>, String> {
         out.push(s.to_owned());
     }
     Ok(out)
+}
+
+fn read_int_any(t: &T, at: &str, key: &str) -> Result<Option<i64>, String> {
+    let Some(val) = t.get(key) else {
+        return Ok(None);
+    };
+    val.as_int()
+        .map(Some)
+        .ok_or_else(|| format!("{at}.{key}: expected an integer, got {}", val.type_name()))
+}
+
+fn read_raw_str_list(t: &T, at: &str, key: &str) -> Result<Vec<String>, String> {
+    let Some(val) = t.get(key) else {
+        return Ok(Vec::new());
+    };
+    let arr = val
+        .as_array()
+        .ok_or_else(|| format!("{at}.{key}: expected an array of strings, got {}", val.type_name()))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let s = item.as_str().ok_or_else(|| {
+            format!(
+                "{at}.{key}[{idx}]: expected a string, got {}",
+                item.type_name()
+            )
+        })?;
+        out.push(s.to_owned());
+    }
+    Ok(out)
+}
+
+fn resolve_rel_path(base_dir: &Path, raw: &str, at: &str) -> Result<PathBuf, String> {
+    if raw.is_empty() {
+        return Ok(PathBuf::new());
+    }
+    check_printable(at, raw, 1024, true)?;
+    let p = Path::new(raw);
+    Ok(if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base_dir.join(p)
+    })
 }
 
 fn resolve_rel(base_dir: &Path, raw: &str, at: &str) -> Result<PathBuf, String> {
@@ -373,6 +461,9 @@ pub(super) fn parse_manifest_str(
                 "diff",
                 "judgment",
                 "trace_check",
+                "meta",
+                "conformance",
+                "extracted_source",
             ],
             &["name", "spec"],
         )?;
@@ -435,6 +526,19 @@ pub(super) fn parse_manifest_str(
             ));
         }
 
+        // Reuse the same native VerifiedDomain resolver as `xiryu check`/`meta`/`conformance`
+        // BEFORE surface-dependent validation (trace_check, judgment, meta, conformance)
+        // so omitted `domain` on `.sqlm` matches explicit `domain = "sql_migration"` (Codex H3).
+        let inferred_native_name = if domain.is_none() && frontend_plugin.is_none() {
+            resolve_verified_domain(&default_verified_domain_registry(), None, Some(&spec))
+                .map(|d| d.name().to_owned())
+        } else {
+            None
+        };
+        let is_native_verified_domain =
+            is_native_verified_domain || inferred_native_name.is_some();
+        let effective_domain = domain.clone().or(inferred_native_name);
+
         let mut code_refs = read_str_list(item, &at, "code_refs")?;
         code_refs.sort();
         code_refs.dedup();
@@ -459,7 +563,7 @@ pub(super) fn parse_manifest_str(
                         "{cat}: must specify at least one of 'req', 'capabilities', or 'must_enable'"
                     ));
                 }
-                if domain.is_none() && frontend_plugin.is_none() {
+                if effective_domain.is_none() && frontend_plugin.is_none() {
                     return Err(format!(
                         "{cat}: capability checks require 'domain' or 'frontend_plugin' on contract {name:?}"
                     ));
@@ -586,6 +690,172 @@ pub(super) fn parse_manifest_str(
             }
         };
 
+        let engine = DefaultContractGroundingEngine;
+
+        let meta_surface = if item.get("meta").is_some() {
+            Some(if let Some(fp) = &frontend_plugin {
+                let pm = load_plugin_manifest(fp)
+                    .map_err(|e| format!("{at}.frontend_plugin: invalid plugin manifest {}: {e}", fp.display()))?;
+                match pm {
+                    PluginManifest::Tier1 { .. } => MetaSurface::Tier1FrontendPlugin,
+                    PluginManifest::Tier2 { .. } => MetaSurface::Tier2FrontendPlugin,
+                }
+            } else if is_native_verified_domain {
+                MetaSurface::Tier2NativeDomain
+            } else if domain.is_some() {
+                MetaSurface::Declarative
+            } else {
+                MetaSurface::CoreXry
+            })
+        } else {
+            None
+        };
+
+        let meta = match item.get("meta") {
+            None => None,
+            Some(tbl) => {
+                let mat = format!("{at}.meta");
+                check_keys(
+                    tbl,
+                    &mat,
+                    &["strict", "include_synthetic", "allow_survived", "depth"],
+                    &[],
+                )?;
+                let strict = read_bool(tbl, &mat, "strict")?.unwrap_or(false);
+                let include_synthetic = read_bool(tbl, &mat, "include_synthetic")?.unwrap_or(false);
+                let allow_survived = read_raw_str_list(tbl, &mat, "allow_survived")?;
+                let depth = read_int_any(tbl, &mat, "depth")?;
+                let cfg = MetaGateConfig {
+                    strict,
+                    include_synthetic,
+                    allow_survived,
+                    depth,
+                };
+                engine
+                    .validate_meta_config(&cfg, meta_surface.unwrap())
+                    .map_err(|e| e.to_string())?;
+                Some(cfg)
+            }
+        };
+
+        let conformance_surface = if frontend_plugin.is_some() {
+            ConformanceSurface::FrontendPlugin
+        } else if is_native_verified_domain {
+            ConformanceSurface::Tier2NativeDomain
+        } else if domain.is_some() {
+            ConformanceSurface::Declarative
+        } else {
+            ConformanceSurface::CoreXry
+        };
+
+        let conformance = match item.get("conformance") {
+            None => None,
+            Some(tbl) => {
+                let cat = format!("{at}.conformance");
+                check_keys(
+                    tbl,
+                    &cat,
+                    &["cmd", "obs", "plan", "require_action_coverage", "timeout_ms"],
+                    &["cmd", "obs"],
+                )?;
+                let cmd = read_raw_str_list(tbl, &cat, "cmd")?;
+                let obs_raw = read_str(tbl, &cat, "obs")?.unwrap();
+                let obs = resolve_rel(base_dir, obs_raw, &format!("{cat}.obs"))?;
+                let plan = read_str(tbl, &cat, "plan")?
+                    .map(|p| resolve_rel(base_dir, p, &format!("{cat}.plan")))
+                    .transpose()?;
+                let require_action_coverage =
+                    read_bool(tbl, &cat, "require_action_coverage")?.unwrap_or(false);
+                let timeout_ms = match read_int_any(tbl, &cat, "timeout_ms")? {
+                    Some(n) if n >= 0 => n as u64,
+                    Some(n) => {
+                        return Err(format!("{cat}.timeout_ms: must be positive, got {n}"));
+                    }
+                    None => DEFAULT_CONFORMANCE_TIMEOUT_MS,
+                };
+                let cfg = ConformanceGateConfig {
+                    cmd,
+                    obs,
+                    plan,
+                    require_action_coverage,
+                    timeout_ms,
+                };
+                engine
+                    .validate_conformance_config(&cfg, conformance_surface)
+                    .map_err(|e| e.to_string())?;
+                if frontend_plugin.is_some() {
+                    return Err(format!(
+                        "{cat}: conformance is not supported with 'frontend_plugin' on contract {name:?}"
+                    ));
+                }
+                Some(cfg)
+            }
+        };
+
+        let extracted_source = match item.get("extracted_source") {
+            None => None,
+            Some(tbl) => {
+                let eat = format!("{at}.extracted_source");
+                check_keys(
+                    tbl,
+                    &eat,
+                    &[
+                        "extractor",
+                        "inputs",
+                        "target",
+                        "releases",
+                        "horizon",
+                        "allow_rollback",
+                        "max_replicas",
+                        "emit_pools",
+                        "ignore_kind",
+                    ],
+                    &["extractor", "inputs"],
+                )?;
+                let extractor_raw = read_str(tbl, &eat, "extractor")?.unwrap();
+                let extractor = ExtractedSourceExtractor::parse(extractor_raw)
+                    .map_err(|e| e.to_string())?;
+                let raw_inputs = read_raw_str_list(tbl, &eat, "inputs")?;
+                let mut inputs = Vec::with_capacity(raw_inputs.len());
+                for (i_idx, raw_p) in raw_inputs.iter().enumerate() {
+                    inputs.push(resolve_rel_path(
+                        base_dir,
+                        raw_p,
+                        &format!("{eat}.inputs[{i_idx}]"),
+                    )?);
+                }
+                let target = read_str(tbl, &eat, "target")?
+                    .map(|t| resolve_rel_path(base_dir, t, &format!("{eat}.target")))
+                    .transpose()?;
+                let releases = read_str(tbl, &eat, "releases")?
+                    .map(|r| resolve_rel_path(base_dir, r, &format!("{eat}.releases")))
+                    .transpose()?;
+                let horizon = read_int_any(tbl, &eat, "horizon")?;
+                let allow_rollback = read_bool(tbl, &eat, "allow_rollback")?;
+                let max_replicas = read_int_any(tbl, &eat, "max_replicas")?;
+                let emit_pools = read_bool(tbl, &eat, "emit_pools")?;
+                let ignore_kind = match tbl.get("ignore_kind") {
+                    None => None,
+                    Some(_) => Some(read_raw_str_list(tbl, &eat, "ignore_kind")?),
+                };
+                let cfg = ExtractedSourceConfig {
+                    extractor,
+                    inputs,
+                    target,
+                    releases,
+                    horizon,
+                    allow_rollback,
+                    max_replicas,
+                    emit_pools,
+                    ignore_kind,
+                };
+                engine
+                    .validate_extracted_source_config(&cfg)
+                    .map_err(|e| e.to_string())?;
+                Some(cfg)
+            }
+        };
+
         contracts.push(ContractEntry {
             name: name.to_owned(),
             description,
@@ -596,12 +866,18 @@ pub(super) fn parse_manifest_str(
             frontend_plugin,
             raw_frontend_plugin,
             is_native_verified_domain,
+            effective_domain,
+            meta_surface,
+            conformance_surface,
             code_refs,
             capability,
             structure,
             diff,
             judgment,
             trace_check,
+            meta,
+            conformance,
+            extracted_source,
         });
     }
 

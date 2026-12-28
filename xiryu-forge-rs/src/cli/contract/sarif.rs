@@ -107,6 +107,18 @@ fn rule_meta(check_kind: &str) -> (&'static str, &'static str) {
             "xiryu-contract/trace-check",
             "Runtime trace check failed or drifted",
         ),
+        "meta" => (
+            "xiryu-contract/meta",
+            "Model mutation audit failed (surviving mutant, hollow spec, or strict warning)",
+        ),
+        "conformance" => (
+            "xiryu-contract/conformance",
+            "Implementation conformance check failed or drifted",
+        ),
+        "extracted_source" => (
+            "xiryu-contract/extracted-source",
+            "Committed extracted spec drifted from deterministic source extraction",
+        ),
         _ => ("xiryu-contract/check", "Contract check failed"),
     }
 }

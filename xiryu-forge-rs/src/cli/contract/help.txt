@@ -1,10 +1,12 @@
-usage: xiryu contract check [-h] [--base-ref REF] [--json] [--json-out PATH]
-                            [--evidence-out PATH] [--sarif-out PATH]
-                            [--markdown-out PATH]
+usage: xiryu contract check [-h] [--base-ref REF] [--allow-exec] [--json]
+                            [--json-out PATH] [--evidence-out PATH]
+                            [--sarif-out PATH] [--markdown-out PATH]
                             [PATH]
 
-Run spec health, change drift (diff + judgment), and runtime trace checks
-declared in a `xiryu-contract/v1` manifest (`xiryu-contract.toml`).
+Run spec health, change drift (diff + judgment), runtime trace checks, and
+optional grounding checks (meta, conformance with --allow-exec,
+extracted_source) declared in a `xiryu-contract/v1` manifest
+(`xiryu-contract.toml`).
 
 positional arguments:
   PATH                 Path to xiryu-contract.toml or a directory containing it
@@ -14,6 +16,9 @@ options:
   -h, --help           show this help message and exit
   --base-ref REF       Git commit/ref to diff contracts against and pass as
                        `judgment --baseline` (fail closed if missing)
+  --allow-exec         Allow executing external [contract.conformance] commands
+                       (unsandboxed; required when any contract declares
+                       [contract.conformance])
   --json               Print one compact single-line JSON document (schema
                        xiryu-contract-report/v1) instead of text output
   --json-out PATH      Also write the compact JSON report to PATH ('-' = stdout,
@@ -23,3 +28,15 @@ options:
   --sarif-out PATH     Write a SARIF 2.1.0 report to PATH
   --markdown-out PATH  Write a PR-comment/step-summary-friendly Markdown report
                        to PATH
+
+Grounding output: each contract emits `grounding` in report/evidence JSON and
+prints `model-only; unmodeled: whether the implementation can take this run` when
+runtime_grounding is "none".
+
+Exit codes: 0 PASS, 1 FAIL (incl. meta unallowed SURVIVED unless listed in
+allow_survived, UNDECIDED, strict unused allow_survived, conformance violation,
+extracted_source drift), 2 ERROR (incl. missing --allow-exec, malformed meta
+report or absent report on exits 0/1, extraction failure), 3 INCONCLUSIVE
+(incl. conformance COVERAGE_INSUFFICIENT; absent meta report preserved),
+4 REJECTED (kernel proof rejection incl. meta; absent meta report preserved),
+5 INVALID_TRACE.

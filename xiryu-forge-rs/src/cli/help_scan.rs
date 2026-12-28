@@ -511,6 +511,7 @@ const CONTRACT_CHECK: Cmd = cmd(
     include_str!("contract/help.txt"),
     &[
         val(&["--base-ref"]),
+        flag(&["--allow-exec"]),
         flag(&["--json"]),
         val(&["--json-out"]),
         val(&["--evidence-out"]),

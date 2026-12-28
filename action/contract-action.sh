@@ -39,12 +39,18 @@ cmd_run() {
 
   local manifest="${INPUT_MANIFEST:-xiryu-contract.toml}"
   local base="${INPUT_BASE_REF:-${PR_BASE_SHA:-}}"
+  local allow_exec="${INPUT_ALLOW_EXEC:-false}"
   local json_file="${INPUT_JSON_FILE:-xiryu-contract.json}"
   local evidence_file="${INPUT_EVIDENCE_FILE:-xiryu-contract-evidence.json}"
   local sarif_file="${INPUT_SARIF_FILE:-xiryu-contract.sarif}"
   local markdown_file="${INPUT_MARKDOWN_FILE:-xiryu-contract.md}"
 
   local -a args=(contract check)
+  case "$allow_exec" in
+    true) args+=(--allow-exec) ;;
+    false|"") ;;
+    *) die "input 'allow-exec' must be 'true' or 'false' (got '$allow_exec')" ;;
+  esac
   if [ -n "$base" ]; then
     case "$base" in
       -*) die "base-ref must not start with '-' (got '$base')" ;;
