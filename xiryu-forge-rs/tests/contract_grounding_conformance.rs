@@ -131,7 +131,7 @@ fn valid_tf_extracted_cfg() -> ExtractedSourceConfig {
         allow_rollback: None,
         max_replicas: None,
         emit_pools: None,
-        ignore_kind: Vec::new(),
+        ignore_kind: None,
     }
 }
 
@@ -449,7 +449,7 @@ fn extracted_source_input_arity_and_cross_options_fail_closed_exit_2() {
         allow_rollback: Some(false),
         max_replicas: None,
         emit_pools: None,
-        ignore_kind: Vec::new(),
+        ignore_kind: None,
     };
     assert!(e.validate_extracted_source_config(&sql_multi).is_ok());
 
@@ -495,7 +495,7 @@ fn extracted_source_hand_edited_comment_or_pragma_fails_exit_1() {
         allow_rollback: None,
         max_replicas: None,
         emit_pools: None,
-        ignore_kind: Vec::new(),
+        ignore_kind: None,
     };
     let res = e
         .run_extracted_source_gate(Path::new("mig.sqlm"), &sql_cfg, &comment_edit)
@@ -602,4 +602,194 @@ fn grounding_state_reports_passing_checks_and_json_fields() {
         both.to_json().to_json_string(),
         r#"{"model_mutation_audited":true,"runtime_grounding":"both","extraction_verified":null}"#
     );
+}
+
+// --- Round-2 Codex review amendments (H1, H2, M1, M2, M4, L3) ---
+
+// Oracle: [Q1/H1] non_waivable_failures (e.g. UNDECIDED Core Xry / Tier 2 plugin) can NEVER be masked by allow_survived -> FAIL exit 1, model_mutation_audited=false.
+#[test]
+fn meta_non_waivable_failure_cannot_be_masked_by_allow_survived() {
+    let mut outcome = MetaRunOutcome::clean_pass();
+    outcome.exit_code = 1;
+    outcome.survived_labels = vec!["A".into()];
+    outcome.non_waivable_failures = vec!["UNDECIDED: B".into()];
+    let runner = FakeMetaRunner::ok(outcome);
+    let cfg = MetaGateConfig {
+        allow_survived: vec!["A".into()],
+        ..Default::default()
+    };
+    let res = engine()
+        .run_meta_gate("xry_mixed", &cfg, MetaSurface::CoreXry, &runner)
+        .expect("non-waivable failure is FAIL, not Err");
+    assert_eq!(res.exit_code, 1);
+    assert_eq!(res.status, "FAIL");
+    assert!(res.detail.contains("UNDECIDED: B"), "detail should name non-waivable failure: {}", res.detail);
+    let state = engine().derive_grounding_state(GroundingInputs {
+        meta_exit: Some(res.exit_code),
+        ..Default::default()
+    });
+    assert!(!state.model_mutation_audited);
+}
+
+// Oracle: [Q1/H2] malformed/missing meta reports (report_valid=false) and unexpected exit codes outside {0,1,2,3,4} fail closed to ERROR exit 2 with model_mutation_audited=false.
+#[test]
+fn meta_invalid_report_or_unexpected_exit_code_fails_closed_exit_2() {
+    let mut invalid_report = MetaRunOutcome::clean_pass();
+    invalid_report.report_valid = false;
+    let res_invalid = engine()
+        .run_meta_gate("bad_json", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(invalid_report))
+        .expect("invalid report returns ERROR result");
+    assert_eq!(res_invalid.exit_code, 2);
+    assert_eq!(res_invalid.status, "ERROR");
+    assert!(!engine().derive_grounding_state(GroundingInputs { meta_exit: Some(res_invalid.exit_code), ..Default::default() }).model_mutation_audited);
+
+    for bad_code in [5u8, 99u8, 255u8] {
+        let mut unexpected = MetaRunOutcome::clean_pass();
+        unexpected.exit_code = bad_code;
+        let res = engine()
+            .run_meta_gate("bad_exit", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(unexpected))
+            .expect("unexpected exit code returns ERROR result");
+        assert_eq!(res.exit_code, 2, "exit code {bad_code} must fail closed to 2");
+        assert_eq!(res.status, "ERROR");
+        assert!(!engine().derive_grounding_state(GroundingInputs { meta_exit: Some(res.exit_code), ..Default::default() }).model_mutation_audited);
+    }
+
+    let mut inc = MetaRunOutcome::clean_pass();
+    inc.exit_code = 3;
+    let res_inc = engine()
+        .run_meta_gate("inconclusive", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(inc))
+        .expect("exit 3 returns INCONCLUSIVE");
+    assert_eq!(res_inc.exit_code, 3);
+    assert_eq!(res_inc.status, "INCONCLUSIVE");
+    assert!(!engine().derive_grounding_state(GroundingInputs { meta_exit: Some(res_inc.exit_code), ..Default::default() }).model_mutation_audited);
+}
+
+// Oracle: [Q1/M1] typed kernel rejection exit 4 is preserved in both MetaRunOutcome and GroundingError::KernelRejected.
+#[test]
+fn meta_kernel_rejection_exit_4_is_preserved() {
+    let mut rejected = MetaRunOutcome::clean_pass();
+    rejected.exit_code = 4;
+    let res = engine()
+        .run_meta_gate("rej", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(rejected))
+        .expect("exit 4 returns REJECTED");
+    assert_eq!(res.exit_code, 4);
+    assert_eq!(res.status, "REJECTED");
+    assert!(!engine().derive_grounding_state(GroundingInputs { meta_exit: Some(res.exit_code), ..Default::default() }).model_mutation_audited);
+
+    let err_runner = FakeMetaRunner::err(GroundingError::KernelRejected {
+        section: "meta",
+        detail: "drat rejected".into(),
+    });
+    let err = engine()
+        .run_meta_gate("rej_err", &MetaGateConfig::default(), MetaSurface::Declarative, &err_runner)
+        .expect_err("KernelRejected propagates");
+    assert_eq!(err.exit_code(), 4);
+}
+
+// Oracle: [Q1/M2] unused allow_survived labels are disclosed when strict=false (never masking real survivors) and FAIL exit 1 when strict=true.
+#[test]
+fn meta_unused_allow_survived_disclosed_non_strict_and_fails_strict() {
+    let e = engine();
+    let cfg_non_strict = MetaGateConfig {
+        strict: false,
+        allow_survived: vec!["stale_label".into(), "stale_label".into()],
+        ..Default::default()
+    };
+    let res_pass = e
+        .run_meta_gate("unused_ok", &cfg_non_strict, MetaSurface::Declarative, &FakeMetaRunner::ok(MetaRunOutcome::clean_pass()))
+        .expect("unused waiver non-strict clean run passes with disclosure");
+    assert_eq!(res_pass.exit_code, 0);
+    assert_eq!(res_pass.status, "PASS");
+    assert_eq!(res_pass.unused_allow_survived, vec!["stale_label".to_owned()]);
+    assert!(res_pass.detail.contains("stale_label"), "detail should disclose unused waiver: {}", res_pass.detail);
+
+    let mut with_survivor = MetaRunOutcome::clean_pass();
+    with_survivor.exit_code = 1;
+    with_survivor.survived_labels = vec!["real_survivor".into()];
+    let res_typo = e
+        .run_meta_gate("typo_survivor", &cfg_non_strict, MetaSurface::Declarative, &FakeMetaRunner::ok(with_survivor))
+        .expect("typo in allow_survived must never mask real survivor");
+    assert_eq!(res_typo.exit_code, 1);
+    assert_eq!(res_typo.status, "FAIL");
+    assert_eq!(res_typo.unused_allow_survived, vec!["stale_label".to_owned()]);
+
+    let cfg_strict = MetaGateConfig {
+        strict: true,
+        allow_survived: vec!["stale_label".into()],
+        ..Default::default()
+    };
+    let res_strict = e
+        .run_meta_gate("unused_strict", &cfg_strict, MetaSurface::Declarative, &FakeMetaRunner::ok(MetaRunOutcome::clean_pass()))
+        .expect("unused waiver strict fails exit 1");
+    assert_eq!(res_strict.exit_code, 1);
+    assert_eq!(res_strict.status, "FAIL");
+    assert_eq!(res_strict.unused_allow_survived, vec!["stale_label".to_owned()]);
+    assert!(res_strict.detail.contains("stale_label"));
+}
+
+// Oracle: [Q3/M4] ignore_kind = Some([]) or Some([...]) is rejected on SQL and all non-k8s config extractors, allowed only on k8s.
+#[test]
+fn extracted_source_ignore_kind_only_allowed_on_k8s() {
+    let e = engine();
+    for extractor in [
+        ExtractedSourceExtractor::Terraform,
+        ExtractedSourceExtractor::Compose,
+        ExtractedSourceExtractor::K8sRbac,
+        ExtractedSourceExtractor::AwsIam,
+        ExtractedSourceExtractor::OpenApi,
+        ExtractedSourceExtractor::Postgres,
+        ExtractedSourceExtractor::MySql,
+    ] {
+        let cfg = ExtractedSourceConfig {
+            extractor,
+            inputs: vec![PathBuf::from("input.src")],
+            target: None,
+            releases: None,
+            horizon: None,
+            allow_rollback: None,
+            max_replicas: None,
+            emit_pools: None,
+            ignore_kind: Some(Vec::new()),
+        };
+        let err = e
+            .validate_extracted_source_config(&cfg)
+            .expect_err(&format!("{extractor:?} must reject ignore_kind = []"));
+        assert!(
+            matches!(err, GroundingError::UnsupportedFlag { flag: "ignore_kind", .. }),
+            "{extractor:?}: got {err:?}"
+        );
+        assert_eq!(err.exit_code(), 2);
+    }
+
+    let k8s_empty = ExtractedSourceConfig {
+        extractor: ExtractedSourceExtractor::K8s,
+        inputs: vec![PathBuf::from("deploy.yaml")],
+        target: None,
+        releases: None,
+        horizon: None,
+        allow_rollback: None,
+        max_replicas: None,
+        emit_pools: None,
+        ignore_kind: Some(Vec::new()),
+    };
+    assert!(e.validate_extracted_source_config(&k8s_empty).is_ok());
+
+    let k8s_non_empty = ExtractedSourceConfig {
+        ignore_kind: Some(vec!["Job".into()]),
+        ..k8s_empty
+    };
+    assert!(e.validate_extracted_source_config(&k8s_non_empty).is_ok());
+}
+
+// Oracle: [Q2/L3] run_conformance_gate is the single warning owner and emits the exact unsandboxed_conformance_warning line once.
+#[test]
+fn conformance_unsandboxed_warning_is_single_owner_exact_line() {
+    let e = engine();
+    let cfg = valid_conformance_cfg();
+    let expected = e.unsandboxed_conformance_warning("svc", &cfg.cmd);
+    let runner = FakeConformanceRunner::ok(0, "ok");
+    let res = e
+        .run_conformance_gate("svc", &cfg, ConformanceSurface::Declarative, true, &runner)
+        .expect("should succeed");
+    assert_eq!(res.warnings, vec![expected]);
 }

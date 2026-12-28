@@ -21,10 +21,38 @@
 //!   - [`MetaSurface::Tier2NativeDomain`]: rejects `depth` and `strict` (exit 2); allows
 //!     `include_synthetic`.
 //!   - [`MetaSurface::Tier2FrontendPlugin`]: rejects `strict` and `include_synthetic` (exit 2).
-//!   When `base_failed`, `no_checks_executed`, any unallowed `SURVIVED` mutant, or (when
-//!   `strict`) any strict failure flag is present, evaluation returns `FAIL` (exit 1).
-//!   When all `SURVIVED` labels are listed in `allow_survived` and no other failure occurred,
-//!   evaluation returns `PASS` (exit 0).
+//!   Required per-surface report contract (`MetaRunOutcome::report_valid`, **H2**):
+//!   - `CoreXry` / `Tier2FrontendPlugin`: JSON object with `weakening_mutants` array (each entry
+//!     having string `label` and recognized string `status` in
+//!     `{"KILLED","CAUGHT","SURVIVED","UNDECIDED","VACUOUS","INCONCLUSIVE"}`) and boolean `ok`.
+//!   - `Declarative` / `Tier1FrontendPlugin`: JSON object with `weakening_mutants`,
+//!     `property_strengthening`, and `liveness_support` arrays (each entry having string `label`
+//!     and recognized string `status`) and integer `exit_code` in `{0, 1, 2, 3, 4}`.
+//!   - `Tier2NativeDomain`: JSON object with validated `mutants` array (each entry having string
+//!     `label` and recognized string `outcome` in
+//!     `{"KILLED","CAUGHT","SURVIVED","REVIEW_REQUIRED","REJECTED","ERROR","SPEC_ERROR","VACUOUS","INCONCLUSIVE"}`)
+//!     and integer `exit_code` in `{0, 1, 2, 3, 4}`.
+//!   Exit code preservation & fail-closed rules (**H1**, **H2**, **M1**, **M2**):
+//!   - If `report_valid == false` or `exit_code` is outside `{0, 1, 2, 3, 4}`, return
+//!     `GroundingCheckResult { kind: "meta", status: "ERROR", exit_code: 2, .. }` (even when
+//!     `exit_code == 0`) so malformed/missing reports never pass as audited.
+//!   - `exit_code == 4` preserves typed kernel rejection (`status: "REJECTED", exit_code: 4`);
+//!     `exit_code == 3` preserves `INCONCLUSIVE` (exit `3`); `exit_code == 2` preserves `ERROR`
+//!     (exit `2`). [`GroundingError::KernelRejected`] also preserves `exit_code() == 4`.
+//!   - For `exit_code` in `{0, 1}` with `report_valid == true`:
+//!     - `base_failed`, `no_checks_executed`, non-empty `non_waivable_failures` (e.g.
+//!       `UNDECIDED` Core Xry / Tier 2 plugin mutants or `REVIEW_REQUIRED` / `REJECTED` /
+//!       `ERROR` / `SPEC_ERROR` native-domain mutants), any unallowed `SURVIVED` mutant, or
+//!       (when `strict`) any strict failure flag ALWAYS return `FAIL` (exit `1`).
+//!       `allow_survived` can **never** mask `non_waivable_failures`.
+//!     - Unused `allow_survived` labels (labels in `cfg.allow_survived` matching no entry in
+//!       `outcome.survived_labels`, deduplicated preserving order) are recorded in
+//!       `GroundingCheckResult::unused_allow_survived` and disclosed in `detail` (and
+//!       `report["unused_allow_survived"]`). When `strict == false`, unused labels alone do
+//!       not fail a clean run (a typo never masks a real `SURVIVED` mutant, which still fails
+//!       exit `1`); when `strict == true`, any unused label fails closed with `FAIL` (exit `1`).
+//!     - When all `SURVIVED` labels are listed in `allow_survived` and no other failure
+//!       occurred, evaluation returns `PASS` (exit `0`).
 //!
 //! - **`[Q2]` `[contract.conformance]` schema, security & execution gate**:
 //!   [`ConformanceGateConfig`] holds `cmd: Vec<String>` (argv-only, no shell interpolation),
@@ -38,9 +66,13 @@
 //!   Execution requires explicit opt-in `allow_exec == true`; when `false`, evaluation fails
 //!   closed with [`GroundingError::ExecNotAllowed`] (exit 2) without calling
 //!   [`ConformanceRunner::run`].
-//!   Before calling [`ConformanceRunner::run`], the engine MUST emit a single-line warning
-//!   starting with [`UNSANDBOXED_CONFORMANCE_WARNING_PREFIX`], with control characters
-//!   sanitized via [`crate::meta_common::printable`] and capped at [`MAX_WARNING_CHARS`].
+//!   [`ContractGroundingEngine::unsandboxed_conformance_warning`] / `run_conformance_gate` is the
+//!   **single owner** of formatting the unsandboxed warning (**L3**): `run_conformance_gate`
+//!   returns exactly one warning line in `res.warnings`, starting with
+//!   [`UNSANDBOXED_CONFORMANCE_WARNING_PREFIX`], with control characters sanitized via
+//!   [`crate::meta_common::printable`] and capped at [`MAX_WARNING_CHARS`]. The Phase C host
+//!   MUST emit that single warning line to stderr **once** before spawn and MUST NOT format or
+//!   emit a duplicate warning.
 //!   Exit codes from [`ConformanceRunner`] pass through unchanged (`0` PASS, `1` FAIL,
 //!   `3` INCONCLUSIVE, `5` INVALID_TRACE, other ERROR).
 //!
@@ -52,6 +84,10 @@
 //!   `allow_rollback`) with exit 2.
 //!   SQL extractors (`postgres`, `mysql`) require **1 or more** input files and reject
 //!   config-only options (`max_replicas`, `emit_pools`, `ignore_kind`) with exit 2.
+//!   `ignore_kind` is `Option<Vec<String>>` (**M4**): `Some(_)` (including `Some(vec![])`) is
+//!   accepted **only** on `k8s` and rejected with [`GroundingError::UnsupportedFlag`] (exit 2)
+//!   on SQL extractors and non-`k8s` config extractors (`terraform`, `compose`, `k8s_rbac`,
+//!   `aws_iam`, `openapi`).
 //!   `horizon` (if `Some`) must be in `1..=crate::sql_extract::MAX_HORIZON` (exit 2 otherwise).
 //!   `max_replicas` (if `Some`) must be `>= 1` (exit 2 otherwise).
 //!   `target` defaults to `contract.spec` when `None`.
@@ -101,7 +137,8 @@ pub const UNSANDBOXED_CONFORMANCE_WARNING_PREFIX: &str =
 pub const MODEL_ONLY_WARNING: &str =
     "model-only; unmodeled: whether the implementation can take this run";
 
-/// Fail-closed validation or port error for contract grounding checks (maps to CLI exit 2).
+/// Fail-closed validation or port error for contract grounding checks.
+/// Most variants map to CLI exit `2`; [`Self::KernelRejected`] preserves exit `4`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroundingError {
     InvalidConfig { section: &'static str, detail: String },
@@ -111,13 +148,17 @@ pub enum GroundingError {
     MissingSource { path: PathBuf },
     MissingTarget { path: PathBuf },
     ExtractionFailed { extractor: &'static str, detail: String },
+    KernelRejected { section: &'static str, detail: String },
     RunnerFailed { section: &'static str, detail: String },
 }
 
 impl GroundingError {
-    /// All [`GroundingError`] variants fail closed with CLI exit code `2`.
+    /// Fail-closed CLI exit code (`4` for [`Self::KernelRejected`], `2` for all other variants).
     pub fn exit_code(&self) -> u8 {
-        2
+        match self {
+            Self::KernelRejected { .. } => 4,
+            _ => 2,
+        }
     }
 }
 
@@ -147,6 +188,9 @@ impl fmt::Display for GroundingError {
             Self::ExtractionFailed { extractor, detail } => {
                 write!(f, "[contract.extracted_source] {extractor} extraction failed: {detail}")
             }
+            Self::KernelRejected { section, detail } => {
+                write!(f, "[contract.{section}] kernel rejected proof: {detail}")
+            }
             Self::RunnerFailed { section, detail } => {
                 write!(f, "[contract.{section}] runner error: {detail}")
             }
@@ -161,14 +205,16 @@ impl std::error::Error for GroundingError {}
 pub struct GroundingCheckResult {
     /// Check kind (`"meta"`, `"conformance"`, or `"extracted_source"`).
     pub kind: &'static str,
-    /// Human-readable status label (`"PASS"`, `"FAIL"`, `"INCONCLUSIVE"`, `"INVALID_TRACE"`, `"ERROR"`).
+    /// Human-readable status label (`"PASS"`, `"FAIL"`, `"INCONCLUSIVE"`, `"REJECTED"`, `"INVALID_TRACE"`, `"ERROR"`).
     pub status: &'static str,
-    /// CLI exit code (`0` pass, `1` fail, `2` error, `3` inconclusive, `5` invalid trace).
+    /// CLI exit code (`0` pass, `1` fail, `2` error, `3` inconclusive, `4` rejected, `5` invalid trace).
     pub exit_code: u8,
     /// Single-line detail summary.
     pub detail: String,
     /// Explicit warning lines (e.g. unsandboxed conformance warning) to forward to stderr.
     pub warnings: Vec<String>,
+    /// Unused `allow_survived` labels (deduplicated, preserving config order) for `[contract.meta]` (**M2**).
+    pub unused_allow_survived: Vec<String>,
     /// Optional structured JSON payload for the contract report.
     pub report: Option<Json>,
 }
@@ -209,12 +255,19 @@ pub struct MetaGateConfig {
 /// Structured result returned by [`MetaRunner`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct MetaRunOutcome {
+    /// Raw exit code reported by `xiryu meta` (expected in `{0, 1, 2, 3, 4}`; anything else -> ERROR exit 2).
+    pub exit_code: u8,
+    /// True iff the surface-specific meta JSON report passed strict schema & status validation (**H2**).
+    pub report_valid: bool,
     /// True when the base spec failed verification (`!= VERIFIED`).
     pub base_failed: bool,
     /// True when zero active checks executed (including after synthetic filtering).
     pub no_checks_executed: bool,
     /// Labels of weakening mutants whose status is `"SURVIVED"`.
     pub survived_labels: Vec<String>,
+    /// Non-waivable mutant failures (e.g. `UNDECIDED`, `REVIEW_REQUIRED`, `REJECTED`, `ERROR`, `SPEC_ERROR`) (**H1**).
+    /// `allow_survived` can NEVER mask these; any entry forces `FAIL` (exit 1) regardless of `strict`.
+    pub non_waivable_failures: Vec<String>,
     /// Number of reachability warnings emitted.
     pub reach_warnings: usize,
     /// Whether reachability analysis exceeded its budget.
@@ -235,9 +288,12 @@ impl MetaRunOutcome {
     /// Convenience constructor for a clean passing meta run with no survivors or warnings.
     pub fn clean_pass() -> Self {
         Self {
+            exit_code: 0,
+            report_valid: true,
             base_failed: false,
             no_checks_executed: false,
             survived_labels: Vec::new(),
+            non_waivable_failures: Vec::new(),
             reach_warnings: 0,
             reachability_over_budget: false,
             vacuous: 0,
@@ -371,8 +427,8 @@ pub struct ExtractedSourceConfig {
     pub max_replicas: Option<i64>,
     /// Optional pool emission flag (config extractors only).
     pub emit_pools: Option<bool>,
-    /// Optional ignored Kubernetes kinds (config extractors only).
-    pub ignore_kind: Vec<String>,
+    /// Optional ignored Kubernetes kinds (`k8s` extractor only; `Some([])` is rejected elsewhere) (**M4**).
+    pub ignore_kind: Option<Vec<String>>,
 }
 
 /// Artifacts returned by [`SourceExtractorPort`] for pure comparison.
