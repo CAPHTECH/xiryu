@@ -81,6 +81,18 @@ struct FakeSourceFs {
 }
 
 impl FakeSourceFs {
+    fn clone_for_src_test(&self) -> Self {
+        Self {
+            dirs: self.dirs.clone(),
+            files: self.files.clone(),
+            symlinks: self.symlinks.clone(),
+            hardlinks: self.hardlinks.clone(),
+            stdin: self.stdin.clone(),
+            cwd: self.cwd.clone(),
+            events: RefCell::new(Vec::new()),
+        }
+    }
+
     fn new(cwd: &str) -> Self {
         let mut fs = Self {
             cwd: PathBuf::from(cwd),
@@ -778,12 +790,19 @@ fn cli_dispatch_full_options_and_defaults() {
     );
 }
 
-// Oracle: delegate.py:708-764 (bare `-h` / `--help` and `--lcov` required).
+// Oracle: delegate.py:708-764 & CPython 3.13 (bare `-h` / `--help`, `-hx`, `--help=x`, `--lcov` required).
 #[test]
 fn cli_dispatch_help_and_required_lcov() {
     let e = engine();
     assert_eq!(e.classify_dispatch(&args(&["-h"])), DispatchDecision::Help);
     assert_eq!(e.classify_dispatch(&args(&["--help"])), DispatchDecision::Help);
+    // Codex #5: `-hx` triggers `-h` immediately in CPython 3.13 argparse (exit 0 / help).
+    assert_eq!(e.classify_dispatch(&args(&["-hx"])), DispatchDecision::Help);
+    // Codex #5: `--help=x` rejects explicit value (exit 2 / error).
+    assert!(matches!(
+        e.classify_dispatch(&args(&["--help=x"])),
+        DispatchDecision::Error(ref m) if m.contains("ignored explicit argument")
+    ));
     assert!(matches!(
         e.classify_dispatch(&args(&["order.xry", "obs.toml", "t.json"])),
         DispatchDecision::Error(ref m) if m.contains("--lcov")
@@ -823,12 +842,13 @@ fn cli_dispatch_cpython313_argparse_edge_cases() {
         DispatchDecision::Run(ref a) if a.json_compact
     ));
     // CPython 3.13 TRACE+ termination: post-option positional cannot resume TRACE+.
-    assert!(matches!(
+    // Codex #5: payload MUST NOT duplicate the "unrecognized arguments: " prefix.
+    assert_eq!(
         e.classify_dispatch(&args(&[
             "s.xry", "o.toml", "t1.json", "--lcov", "c.lcov", "--jsonl", "t2.json"
         ])),
-        DispatchDecision::Unrecognized(_)
-    ));
+        DispatchDecision::Unrecognized(s("t2.json"))
+    );
     // Flags belonging to `trace refine` are rejected by `trace attest`.
     for bad in [
         "--domain",
@@ -873,8 +893,13 @@ fn lcov_parses_v1_and_v2_and_merges_duplicate_sf() {
     assert!(cov["a.py"].referenced_lines.contains(&2)); // BRDA line
     assert_eq!(cov["b.py"].functions["g"], BTreeSet::from([4]));
     assert_eq!(cov["b.py"].function_hits["g"], 0);
+    assert!(cov["b.py"].referenced_lines.contains(&4)); // FNL start line (Codex #4)
     assert!(cov["b.py"].referenced_lines.contains(&6)); // FNL end line
     assert!(cov["b.py"].referenced_lines.contains(&5)); // MCDC line
+    // Codex #4: FNL without any FNA still records its start line for stale-coverage checks.
+    let fnl_orphan = "SF:c.py\nDA:1,1\nFNL:123,9999\nend_of_record\n";
+    let cov_orphan = engine().parse_lcov(fnl_orphan, "orphan").expect("valid syntax");
+    assert!(cov_orphan["c.py"].referenced_lines.contains(&9999));
 }
 
 // Oracle: tests/test_source_attest.py::LcovParserTest (VER, comments, commas in BRDA & FN).
@@ -1325,6 +1350,8 @@ fn attest_fail_closed_source_and_stale_lcov_errors() {
     check_err("relative src without base_dir", SIMPLE_SPEC, SIMPLE_SRC, SIMPLE_LCOV, None);
     check_err("stale DA", SIMPLE_SPEC, SIMPLE_SRC, &SIMPLE_LCOV.replace("DA:10,1\n", "DA:10,1\nDA:40,1\n").replace("LF:6\nLH:5", "LF:7\nLH:6"), Some("/w"));
     check_err("stale FN end", SIMPLE_SPEC, SIMPLE_SRC, &SIMPLE_LCOV.replace("FN:9,finish", "FN:9,999,finish"), Some("/w"));
+    // Codex #4 (intentional soundness correction vs source_attest.py): stale FNL without FNA must fail closed.
+    check_err("stale FNL start without FNA", SIMPLE_SPEC, SIMPLE_SRC, &SIMPLE_LCOV.replace("end_of_record", "FNL:123,9999\nend_of_record"), Some("/w"));
     check_err("stale BRDA", SIMPLE_SPEC, SIMPLE_SRC, &SIMPLE_LCOV.replace("DA:1,1\n", "BRDA:50,0,0,1\nDA:1,1\n"), Some("/w"));
     check_err("no function records", SIMPLE_SPEC, SIMPLE_SRC, "SF:svc.py\nDA:2,1\nDA:10,1\nend_of_record\n", Some("/w"));
     check_err("function renamed", &SIMPLE_SPEC.replace("#fn:finish", "#fn:renamed"), SIMPLE_SRC, SIMPLE_LCOV, Some("/w"));
@@ -1564,6 +1591,62 @@ fn run_cli_keep_inputs_and_literal_dash_stdout_only() {
         .unwrap();
     assert!(sink_dashfile.written.borrow().contains_key("./-"));
     assert!(sink_dashfile.stdout.borrow().starts_with("[trace] Result: ATTESTED"));
+
+    // Codex #1: `--json-out` MUST refuse to overwrite an anchored `#: src:` source file
+    // (directly, via symlink, or via hardlink), writing nothing and printing no stdout.
+    let mut fs_src = fs.clone_for_src_test();
+    fs_src.add_symlink("/w/svc_link.py", "/w/svc.py");
+    fs_src.add_hardlink("/w/svc_hard.py", "/w/svc.py", 99);
+    for out in ["svc.py", "./svc.py", "svc_link.py", "svc_hard.py"] {
+        let (r_s, p_s) = simple_explicit_refine();
+        let sink_src = FakeAttestSink::new("/w").with_fs_links(&fs_src);
+        let a_src = CliArgs {
+            spec: s("order.xry"),
+            obs: s("obs.toml"),
+            traces: args(&["t.json"]),
+            lcovs: args(&["c.lcov"]),
+            src_root: Some(s("/w")),
+            path_maps: vec![],
+            jsonl: false,
+            check_init: true,
+            json_out: Some(out.to_owned()),
+            json_compact: false,
+        };
+        let err = e
+            .run_cli(&a_src, &cov, &fs_src, &FakeRefinePort::new(r_s, p_s), &sink_src)
+            .unwrap_err();
+        assert_eq!(err.exit_code(), 2, "expected exit 2 for --json-out {out}");
+        assert!(
+            sink_src.check_calls.get() >= 2,
+            "expected pre-read and pre-write check_output_path calls for {out}"
+        );
+        assert!(sink_src.written.borrow().is_empty(), "must not write {out}");
+        assert!(sink_src.stdout.borrow().is_empty(), "must not emit stdout when refusing {out}");
+    }
+}
+
+// Oracle: Codex #6 & Python `str(Path(src_root))` normalization.
+#[test]
+fn attest_normalizes_displayed_src_root() {
+    let e = engine();
+    let mut fs = simple_fs(SIMPLE_SRC);
+    fs.add_file("/w/sub/svc.py", SIMPLE_SRC);
+    for (raw, expected) in [
+        ("./", "."),
+        (".///", "."),
+        ("/w//./", "/w"),
+        ("/w/sub/", "/w/sub"),
+    ] {
+        let (r, p) = simple_explicit_refine();
+        let mut req = simple_request(SIMPLE_SPEC, SIMPLE_LCOV);
+        req.src_root = Some(PathBuf::from(raw));
+        let rep = e.attest(&req, &fs, &FakeRefinePort::new(r, p)).unwrap();
+        assert_eq!(
+            rep.lcov.src_root.as_deref(),
+            Some(expected),
+            "src_root {raw:?} should normalize to {expected:?}"
+        );
+    }
 }
 
 // Oracle: source_attest.py:948-958 (stdin rules & --src-root dir check).

@@ -25,6 +25,11 @@
 //!   A bare `"-"` after an option that takes a value (e.g. `--lcov -`, `--json-out -`) is
 //!   accepted as that option's value (stdin/stdout marker), never rejected as an option flag.
 //!   Missing required `--lcov` returns `DispatchDecision::Error` (exit `2`).
+//!   **Exact `-h`/`--help` and `Unrecognized` parity (Codex #5)**:
+//!   - `--help=x` returns `DispatchDecision::Error` (exit `2`, `"argument -h/--help: ignored explicit argument 'x'"`).
+//!   - `-hx` returns `DispatchDecision::Help` (exit `0`; `-h` takes no argument and triggers immediately).
+//!   - `DispatchDecision::Unrecognized(args)` holds only the unrecognized token(s) joined by `" "`
+//!     (e.g. `"t2.json"`), NEVER a duplicated `"unrecognized arguments: "` prefix.
 //!
 //! - **`[Q2]` `--path-map` normalization & `--src-root` resolution**:
 //!   Each `--path-map` entry is parsed on the first `'='` into non-empty `(from, to)`.
@@ -59,8 +64,12 @@
 //!   - `FN:start,end,name` (when `end` is 1..=19 ASCII digits) enforces `end >= start` and
 //!     adds `end` to `referenced_lines`; otherwise splits on first comma only so signatures with
 //!     commas (e.g. `ns::f(int, int)`) parse intact.
-//!   - `FNL` indices must be unique per record; `FNA` requires a preceding `FNL` index;
-//!     `FNDA` requires a preceding `FN` name in the same record.
+//!   - `FNL` indices must be unique per record; every parsed `FNL` **start line** (as well as
+//!     its optional `end` line) is added to `referenced_lines` immediately even when no `FNA`
+//!     references that index (**intentional soundness correction vs `xiryu-forge/source_attest.py`**,
+//!     Codex #4: Python only recorded `FNL` start lines through `FNA`, allowing stale
+//!     `FNL:123,9999` without `FNA` to return false `ATTESTED` exit `0`).
+//!     `FNA` requires a preceding `FNL` index; `FNDA` requires a preceding `FN` name in the same record.
 //!   - `BRDA` supports 4+ comma-separated fields (lcov 2.x branch expressions with commas) and
 //!     optional `'e'` prefix on block id; `BRDA` and `MCDC` lines are added to `referenced_lines`.
 //!   - Truncated records (EOF inside `SF:`), stray `end_of_record`, nested `SF:`, `TN:` inside
@@ -158,16 +167,28 @@
 //!     `crate::meta_common::printable`.
 //!   - Note: `lcov.hits` is always
 //!     `"cumulative over all --lcov inputs (not per trace or per action)"`.
+//!   - Displayed `lcov.src_root` (Codex #6) normalizes redundant separators and `.` segments
+//!     matching Python `str(Path(src_root))` (e.g. `"./"` / `".///"` -> `"."`,
+//!     `"/a//b/./c/"` -> `"/a/b/c"`, `"a/b/"` -> `"a/b"`; preserves `..` and root `"/"`).
 //!
 //! - **`[Q8]` Safe output protection (`keep_inputs`) & stdin rules**:
 //!   - **ONLY literal `"-"`** means stdout for `--json-out`. `./-`, `./-/`, `-/`, trailing
 //!     slashes, symlinks, and hardlinks are regular filesystem paths and MUST be checked
-//!     against all input files (`spec`, `obs`, all `traces`, all `lcovs`, plus any `include`d
-//!     files resolved by the host) before reading inputs, calling [`TraceRefinePort`], or
-//!     writing any file.
+//!     against all input files (`spec`, `obs`, all `traces`, all `lcovs`, any host-resolved
+//!     `include`d files, **and** resolved `#: src:` source files referenced by the run — Codex #1)
+//!     before reading inputs, calling [`TraceRefinePort`], or writing any file.
+//!   - Specifically, `run_cli` MUST call [`AttestSink::check_output_path`] **twice** when
+//!     `args.json_out` is `Some(p)` with `p != "-"`: (1) upfront with CLI inputs before any
+//!     file read or `TraceRefinePort` call, and (2) again immediately before
+//!     [`AttestSink::write_json_file`] with CLI inputs plus every resolved local source file
+//!     path referenced in `report.actions[].locations[]` (`kind != Url`, `file` resolved
+//!     against `base_dir` if relative). Any collision returns `AttestError` (exit `2`) with
+//!     nothing written to `--json-out` and nothing printed to stdout.
 //!   - Stdin targets (`-`, plus on non-Windows `/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0`,
 //!     `/proc/<digits>/fd/0`): `SPEC` and `OBS` MUST NOT be stdin targets; at most one of
 //!     `SPEC`, `OBS`, `TRACE...`, `--lcov...` may be a stdin target (exit `2`).
+//!     (When stdin is backed by a regular file on the host, the host adapter is responsible
+//!     for adding fd 0's `(dev, ino)` identity to the protected set.)
 //!
 //! - **`[Q9]` Preservation of `xiryu-forge/source_attest.py`**:
 //!   `source_attest.py` stays untouched as the `PY_REF_ONLY` parity reference. Phase C wiring
@@ -626,13 +647,14 @@ pub trait TraceRefinePort {
 /// Side-effect boundary for safe output protection (`keep_inputs`) and writing reports.
 pub trait AttestSink {
     /// Refuse (exit `2`) if `json_out` would overwrite any input file (`spec`, `obs`, `traces`,
-    /// `lcovs`, or any host-resolved `include`d file).
+    /// `lcovs`, any host-resolved `include`d file, or any resolved `#: src:` source file).
     ///
     /// Contract:
     /// - ONLY literal `"-"` means stdout and is exempt.
     /// - `./-`, `./-/`, `-/`, trailing slashes, symlinks, and hardlinks are treated as regular
     ///   filesystem paths and MUST be normalized / identity-checked against all inputs.
-    /// - MUST be called before reading inputs, invoking [`TraceRefinePort`], or writing any file.
+    /// - MUST be called before reading inputs, invoking [`TraceRefinePort`], or writing any file,
+    ///   and called again before [`Self::write_json_file`] with resolved local `#: src:` paths.
     fn check_output_path(
         &self,
         json_out: Option<&str>,
@@ -706,8 +728,11 @@ pub trait SourceAttestEngine {
     ///
     /// Postconditions:
     /// - Calls `sink.check_output_path` BEFORE reading files or invoking `refine_port`.
+    /// - When `args.json_out` is `Some(p)` with `p != "-"`, calls `sink.check_output_path` again
+    ///   immediately before `sink.write_json_file` with CLI inputs plus every resolved local
+    ///   `#: src:` file path from `report.actions[].locations[]` (`kind != Url`).
     /// - Only literal `"-"` for `args.json_out` routes JSON to stdout.
-    /// - Never writes `--json-out` on any `AttestError` (exit `2`).
+    /// - Never writes `--json-out` or prints stdout on any `AttestError` (exit `2`).
     fn run_cli(
         &self,
         args: &CliArgs,
