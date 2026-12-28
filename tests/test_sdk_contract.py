@@ -240,6 +240,28 @@ serve(start, request, snapshot)
         stderr.close.assert_called_once()
         self.assertIs(signal.getsignal(signal.SIGTERM), prev)
 
+    def test_unexpected_communicate_error_cleans_up_and_reraises(self):
+        import signal
+        from unittest.mock import MagicMock, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        child = MagicMock()
+        child.stdout = MagicMock()
+        child.stderr = MagicMock()
+        err = OSError("boom")
+        child.communicate.side_effect = err
+
+        with patch("bridge.subprocess.Popen", return_value=child):
+            with self.assertRaises(OSError) as ctx:
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        self.assertIs(ctx.exception, err)
+        child.terminate.assert_called_once()
+        child.wait.assert_called_once_with(3)
+        child.stdout.close.assert_called_once()
+        child.stderr.close.assert_called_once()
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)
+
     @unittest.skipIf(os.name == "nt", "POSIX signals")
     def test_sigterm_reentry_kills_and_reaps_child(self):
         """POSIX signal/reaping test; runs on Linux/macOS CI."""

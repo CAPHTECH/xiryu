@@ -138,6 +138,12 @@ def run(config, ids, driver):
             out, _ = child.communicate(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             stop()
+        except BaseException:
+            try:
+                stop()
+            except TimeoutError:
+                pass
+            raise
     finally:
         if child is not None:
             for stream in (child.stdout, child.stderr):
