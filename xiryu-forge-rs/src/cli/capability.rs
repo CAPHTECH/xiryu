@@ -1897,7 +1897,7 @@ pub(super) fn run_with_registry(
     Ok(exit_code)
 }
 
-    pub(super) fn cmd_capability_with_registry(
+pub(super) fn cmd_capability_with_registry(
     args: &[String],
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> ExitCode {
@@ -1927,7 +1927,7 @@ pub(super) struct AuditCapabilityOutput {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_for_audit(
     cfg: &SolverConfig,
-    schema: &DeclarativeSchema,
+    schema: Option<&DeclarativeSchema>,
     spec: Spec,
     decl: DeclarativeSpec,
     sem: BSemantics,
@@ -2029,7 +2029,7 @@ pub(super) fn run_for_audit(
                 })?;
                 let action_spec = model.spec_by_sem[action_sem];
                 let bool_expr =
-                    decl_expr::parse_state_bool_expr_opt(&model.decl, Some(schema), &cond)
+                    decl_expr::parse_state_bool_expr_opt(&model.decl, schema, &cond)
                         .map_err(|e| CliErr::spec(format!("{loc}: {e}")))?;
                 let lowered_decl = decl_expr::with_sequence_pc_decls(&model.decl);
                 let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &lowered_decl);

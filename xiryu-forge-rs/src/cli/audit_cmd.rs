@@ -67,6 +67,7 @@ enum LoadedDomain {
         schema_source: String,
         schema: DeclarativeSchema,
         decl: DeclarativeSpec,
+        dsl_text: String,
         frontend_origins: Vec<String>,
     },
     FrontendTier2 {
@@ -99,6 +100,16 @@ impl LoadedAuditModel {
             | LoadedDomain::FrontendTier2 { schema, decl, .. } => {
                 Some((decl.clone(), Some(schema.clone())))
             }
+            LoadedDomain::VerifiedDomain { decl, .. } => Some((decl.clone(), None)),
+        }
+    }
+
+    fn decl_and_schema(&self) -> Option<(DeclarativeSpec, Option<&DeclarativeSchema>)> {
+        match &self.domain {
+            LoadedDomain::CoreXry => None,
+            LoadedDomain::Declarative { schema, decl, .. }
+            | LoadedDomain::FrontendTier1 { schema, decl, .. }
+            | LoadedDomain::FrontendTier2 { schema, decl, .. } => Some((decl.clone(), Some(schema))),
             LoadedDomain::VerifiedDomain { decl, .. } => Some((decl.clone(), None)),
         }
     }
@@ -284,9 +295,24 @@ impl<'a> HostAuditRunner<'a> {
             );
             match cross {
                 Ok(crate::decl::ExplicitCheck::Completed { states, status: exp_st, .. }) => {
-                    explicit_note = Some(format!(
-                        "explicit reference agreed ({exp_st}, {states} states explored)"
-                    ));
+                    // Canonical bounded-LTL reconciliation (matches `decl.rs`): when bounded LTL
+                    // returns VERIFIED within `steps` but explicit search finds an infinite fair
+                    // counterexample beyond that bound, downgrade to INCONCLUSIVE (exit 3).
+                    if cur_spec.mode == Mode::Ltl && exp_st == "VIOLATION" && status == "VERIFIED" {
+                        status = "INCONCLUSIVE".to_owned();
+                        detail = format!(
+                            "NO LASSO WITHIN {} STEPS (bounded LTL), but explicit search found an infinite fair counterexample beyond this bound ({states} states); increase steps or use `mode ltl_complete`",
+                            cur_spec.steps
+                        );
+                        code = 3;
+                        explicit_note = Some(format!(
+                            "bounded LTL counterexample beyond bound ({states} states explored)"
+                        ));
+                    } else {
+                        explicit_note = Some(format!(
+                            "explicit reference agreed ({exp_st}, {states} states explored)"
+                        ));
+                    }
                 }
                 Ok(crate::decl::ExplicitCheck::Truncated(reason)) => {
                     if self.opts.require_reference {
@@ -412,18 +438,18 @@ impl<'a> HostAuditRunner<'a> {
     }
 
     fn run_capability_stage(&self, model: &LoadedAuditModel) -> AuditStageResult {
-        let Some((decl, Some(schema))) = model.decl_pair() else {
+        let Some((decl, schema)) = model.decl_and_schema() else {
             return Self::stage_error(
                 AuditStageName::Capability,
                 "ERROR",
                 2,
-                "check --audit --audit-req requires a declarative .toml domain or frontend plugin"
+                "check --audit --audit-req requires a declarative .toml domain, native verified domain, or frontend plugin"
                     .to_owned(),
             );
         };
         match capability::run_for_audit(
             &model.cfg,
-            &schema,
+            schema,
             model.spec.clone(),
             decl,
             model.sem.clone(),
@@ -558,6 +584,78 @@ impl<'a> HostAuditRunner<'a> {
         }
     }
 
+    fn meta_error_stage(resp: &Json, fallback: &str) -> AuditStageResult {
+        let ekind = resp.get("error_kind").and_then(Json::as_str).unwrap_or("tool");
+        let explicit_code = resp
+            .get("exit_code")
+            .and_then(Json::as_i64)
+            .map(|c| c.clamp(0, 255) as u8);
+        let code = if ekind == "kernel_rejected" {
+            4
+        } else {
+            explicit_code.unwrap_or(2)
+        };
+        let status = match (code, ekind) {
+            (4, _) => "REJECTED",
+            (_, "spec") => "SPEC ERROR",
+            (_, "annotation") => "ANNOTATION ERROR",
+            (_, "domain_mismatch") => "DOMAIN MISMATCH",
+            _ => "ERROR",
+        };
+        let msg = resp
+            .get("message")
+            .and_then(Json::as_str)
+            .unwrap_or(fallback);
+        Self::stage_error(AuditStageName::Meta, status, code, tools::one_line(msg))
+    }
+
+    fn classify_xry_meta_outcome(resp: &Json) -> (u8, String, String) {
+        let logs = resp.get("logs").and_then(Json::as_array);
+        let base_status = resp
+            .get("json_report")
+            .and_then(|j| j.get("base_status"))
+            .and_then(Json::as_str)
+            .or_else(|| {
+                logs.and_then(|arr| {
+                    arr.iter()
+                        .filter_map(Json::as_str)
+                        .find_map(|line| line.strip_prefix("[meta] Base spec: "))
+                        .map(|rest| rest.split(" (").next().unwrap_or(rest).trim())
+                })
+            });
+        let has_rejected_mutant = resp
+            .get("json_report")
+            .and_then(|j| j.get("weakening_mutants"))
+            .and_then(Json::as_array)
+            .is_some_and(|arr| {
+                arr.iter().any(|m| {
+                    m.get("status")
+                        .and_then(Json::as_str)
+                        .is_some_and(|s| s == "REJECTED")
+                })
+            })
+            || logs.is_some_and(|arr| {
+                arr.iter()
+                    .filter_map(Json::as_str)
+                    .any(|line| line.contains("REJECTED"))
+            });
+        let detail = logs
+            .and_then(|arr| arr.iter().rev().filter_map(Json::as_str).next())
+            .unwrap_or("")
+            .to_owned();
+        if base_status == Some("REJECTED") || has_rejected_mutant {
+            (4, "REJECTED".to_owned(), if detail.is_empty() { "REJECTED".to_owned() } else { detail })
+        } else if base_status == Some("VACUOUS") {
+            (3, "VACUOUS".to_owned(), if detail.is_empty() { "VACUOUS".to_owned() } else { detail })
+        } else if base_status == Some("INCONCLUSIVE") {
+            (3, "INCONCLUSIVE".to_owned(), if detail.is_empty() { "INCONCLUSIVE".to_owned() } else { detail })
+        } else if resp.get("ok").and_then(Json::as_bool) == Some(true) {
+            (0, "PASS".to_owned(), if detail.is_empty() { "PASS".to_owned() } else { detail })
+        } else {
+            (1, "VIOLATION".to_owned(), if detail.is_empty() { "VIOLATION".to_owned() } else { detail })
+        }
+    }
+
     fn run_meta_stage(&self, model: &LoadedAuditModel, req: &AuditRequest) -> AuditStageResult {
         match &model.domain {
             LoadedDomain::CoreXry => {
@@ -583,28 +681,16 @@ impl<'a> HostAuditRunner<'a> {
                 ];
                 let (ok, resp) = handle_meta_xry(&model.cfg, &Json::Object(pvec));
                 if !ok {
-                    let msg = resp
-                        .get("message")
-                        .and_then(Json::as_str)
-                        .unwrap_or("meta failed");
-                    return Self::stage_error(AuditStageName::Meta, "ERROR", 2, tools::one_line(msg));
+                    return Self::meta_error_stage(&resp, "meta failed");
                 }
-                let all_caught = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
-                let code = if all_caught { 0 } else { 1 };
-                let status = if all_caught { "PASS" } else { "VIOLATION" }.to_owned();
-                let detail = resp
-                    .get("logs")
-                    .and_then(Json::as_array)
-                    .and_then(|logs| logs.iter().rev().filter_map(Json::as_str).next())
-                    .unwrap_or(status.as_str())
-                    .to_owned();
+                let (code, status, detail) = Self::classify_xry_meta_outcome(&resp);
                 AuditStageResult {
                     stage: AuditStageName::Meta,
                     executed: true,
                     status,
                     exit_code: Some(code),
                     assurance: Some("mutation sensitivity audit over core .xry".to_owned()),
-                    scope: "synthesized single-edit mutants checked against declared properties"
+                    scope: "synthesized single-edit mutants checked against declared properties (re-parses mutated clones of in-memory source; no extra disk read)"
                         .to_owned(),
                     unmodeled:
                         "higher-order mutants, missing requirements, and unmodeled implementation code"
@@ -615,9 +701,13 @@ impl<'a> HostAuditRunner<'a> {
             }
             LoadedDomain::Declarative { schema_source, .. }
             | LoadedDomain::FrontendTier1 { schema_source, .. } => {
+                let spec_text = match &model.domain {
+                    LoadedDomain::FrontendTier1 { dsl_text, .. } => dsl_text.clone(),
+                    _ => model.source_text.clone(),
+                };
                 let mut pvec = vec![
                     ("schema_source".to_owned(), Json::Str(schema_source.clone())),
-                    ("spec_text".to_owned(), Json::Str(model.source_text.clone())),
+                    ("spec_text".to_owned(), Json::Str(spec_text)),
                     (
                         "base_dir".to_owned(),
                         model
@@ -649,11 +739,7 @@ impl<'a> HostAuditRunner<'a> {
                 }
                 let (ok, resp) = handle_decl_meta(&model.cfg, &Json::Object(pvec));
                 if !ok {
-                    let msg = resp
-                        .get("message")
-                        .and_then(Json::as_str)
-                        .unwrap_or("decl-meta failed");
-                    return Self::stage_error(AuditStageName::Meta, "ERROR", 2, tools::one_line(msg));
+                    return Self::meta_error_stage(&resp, "decl-meta failed");
                 }
                 let code = resp
                     .get("exit_code")
@@ -689,7 +775,7 @@ impl<'a> HostAuditRunner<'a> {
                     status,
                     exit_code: Some(code),
                     assurance: Some("1-step DRAT TV + declarative mutation sensitivity audit".to_owned()),
-                    scope: "synthesized single-edit declarative mutants checked against declared properties"
+                    scope: "synthesized single-edit declarative mutants checked against declared properties (re-parses mutated clones of in-memory source; no extra disk read)"
                         .to_owned(),
                     unmodeled,
                     detail,
@@ -707,11 +793,7 @@ impl<'a> HostAuditRunner<'a> {
                     true,
                 );
                 if !ok {
-                    let msg = resp
-                        .get("message")
-                        .and_then(Json::as_str)
-                        .unwrap_or("verified-domain meta failed");
-                    return Self::stage_error(AuditStageName::Meta, "ERROR", 2, tools::one_line(msg));
+                    return Self::meta_error_stage(&resp, "verified-domain meta failed");
                 }
                 let code = resp
                     .get("exit_code")
@@ -741,7 +823,7 @@ impl<'a> HostAuditRunner<'a> {
                         domain_name,
                         crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
                     )),
-                    scope: "mutation sensitivity audit over verified native domain".to_owned(),
+                    scope: "mutation sensitivity audit over verified native domain (re-parses mutated clones of in-memory source; no extra disk read)".to_owned(),
                     unmodeled: crate::verified_domain_registry::tier2_unmodeled_line(
                         "higher-order mutants and missing requirements",
                         domain_name,
@@ -768,21 +850,9 @@ impl<'a> HostAuditRunner<'a> {
                 ];
                 let (ok, resp) = handle_meta_xry(&model.cfg, &Json::Object(pvec));
                 if !ok {
-                    let msg = resp
-                        .get("message")
-                        .and_then(Json::as_str)
-                        .unwrap_or("tier2 meta failed");
-                    return Self::stage_error(AuditStageName::Meta, "ERROR", 2, tools::one_line(msg));
+                    return Self::meta_error_stage(&resp, "tier2 meta failed");
                 }
-                let all_caught = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
-                let code = if all_caught { 0 } else { 1 };
-                let status = if all_caught { "PASS" } else { "VIOLATION" }.to_owned();
-                let detail = resp
-                    .get("logs")
-                    .and_then(Json::as_array)
-                    .and_then(|logs| logs.iter().rev().filter_map(Json::as_str).next())
-                    .unwrap_or(status.as_str())
-                    .to_owned();
+                let (code, status, detail) = Self::classify_xry_meta_outcome(&resp);
                 AuditStageResult {
                     stage: AuditStageName::Meta,
                     executed: true,
@@ -792,7 +862,7 @@ impl<'a> HostAuditRunner<'a> {
                         domain_name,
                         crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
                     )),
-                    scope: "mutation sensitivity audit over lowered Tier 2 plugin .xry".to_owned(),
+                    scope: "mutation sensitivity audit over lowered Tier 2 plugin .xry (re-parses mutated clones of in-memory .xry; no extra disk read)".to_owned(),
                     unmodeled: crate::verified_domain_registry::tier2_unmodeled_line(
                         "higher-order mutants and missing requirements",
                         domain_name,
@@ -916,6 +986,7 @@ impl AuditStageRunner for HostAuditRunner<'_> {
                             schema_source,
                             schema,
                             decl,
+                            dsl_text: compiled.result.dsl_text,
                             frontend_origins: origins,
                         },
                     )
@@ -1072,24 +1143,28 @@ impl AuditStageRunner for HostAuditRunner<'_> {
                 },
             )
         } else {
-            let spec = super::parse_xry_file_as(&spec_path, structure_source(&spec_path)).map_err(
-                |e| {
-                    let status = if matches!(e, CliErr::Spec(_)) {
-                        "SPEC ERROR"
-                    } else {
-                        "ERROR"
-                    };
-                    Self::load_error(
-                        status,
-                        2,
-                        "parse",
-                        "unparsed spec",
-                        tools::one_line(&match e {
-                            CliErr::Msg(m) | CliErr::Spec(m) => m,
-                        }),
-                    )
-                },
-            )?;
+            let (sbase, sname) = structure_source(&spec_path);
+            let spec = super::parse_xry_source(&super::check_json::Source {
+                text: &text,
+                base_dir: sbase.as_deref(),
+                name: sname.as_deref(),
+            })
+            .map_err(|e| {
+                let status = if matches!(e, CliErr::Spec(_)) {
+                    "SPEC ERROR"
+                } else {
+                    "ERROR"
+                };
+                Self::load_error(
+                    status,
+                    2,
+                    "parse",
+                    "unparsed spec",
+                    tools::one_line(&match e {
+                        CliErr::Msg(m) | CliErr::Spec(m) => m,
+                    }),
+                )
+            })?;
             let (sem, _) = ambiguity::spec_to_bsemantics(&spec).map_err(|e| {
                 Self::load_error(
                     "ERROR",
@@ -1214,6 +1289,10 @@ pub(super) fn cmd_check_audit(
     opts: AuditCliOptions,
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> ExitCode {
+    if !opts.observe.is_empty() && opts.input_actions.is_empty() {
+        return CliErr::msg("check --audit --audit-observe requires --audit-input-actions A,...")
+            .print_and_exit();
+    }
     if !opts.input_actions.is_empty() && opts.observe.is_empty() {
         return CliErr::msg("--audit-input-actions requires --audit-observe").print_and_exit();
     }
@@ -1221,11 +1300,52 @@ pub(super) fn cmd_check_audit(
         return CliErr::msg("--audit-strict requires --audit-structure or --audit-meta")
             .print_and_exit();
     }
+    if evidence {
+        return CliErr::msg(
+            "check --audit does not support --evidence; xiryu-audit/v1 already includes per-stage assurance, scope, and unmodeled",
+        )
+        .print_and_exit();
+    }
+    if full_trace {
+        return CliErr::msg("check --audit does not support --full-trace").print_and_exit();
+    }
+    if opts.verbose {
+        return CliErr::msg("check --audit does not support --verbose").print_and_exit();
+    }
     if let Some(t) = opts.reference_timeout {
         if t.is_nan() || t < 0.0 {
             return CliErr::msg("--reference-timeout must be a non-negative number (not NaN)")
                 .print_and_exit();
         }
+    }
+
+    // Resolve registered native Tier 2 domains (e.g. `sql_migration`) BEFORE `is_python_domain_dir`.
+    let matched_vdom = if frontend_plugin.is_none() {
+        crate::verified_domain_registry::resolve_verified_domain(
+            registry,
+            domain,
+            specs.first().map(PathBuf::as_path),
+        )
+    } else {
+        None
+    };
+    let is_core_xry = domain.is_none() && frontend_plugin.is_none() && matched_vdom.is_none();
+    if is_core_xry
+        && (opts.reference_timeout.is_some()
+            || opts.reference_memory.is_some()
+            || opts.require_reference
+            || no_cache)
+    {
+        return CliErr::msg(
+            "--reference-timeout / --reference-memory / --require-reference / --no-cache require --domain",
+        )
+        .print_and_exit();
+    }
+    if opts.strict && opts.run_meta && !opts.run_structure && (is_core_xry || matched_vdom.is_some()) {
+        return CliErr::msg(
+            "check --audit --audit-strict with --audit-meta is only supported for declarative .toml domains (pass --audit-structure for strict structural checks)",
+        )
+        .print_and_exit();
     }
     if opts.reference_memory.is_some() {
         eprintln!(
@@ -1233,7 +1353,28 @@ pub(super) fn cmd_check_audit(
         );
     }
 
-    let is_python_dsfl = domain.is_some_and(is_python_domain_dir);
+    // Refuse overwriting any input file (`specs`, `--domain` schema, `--frontend-plugin`, `--audit-req`).
+    if let Some(out_path) = json_out {
+        let given: Vec<_> = specs.iter().map(|s| s.to_string_lossy()).collect();
+        let mut inputs: Vec<&str> = given.iter().map(|s| &**s).collect();
+        let schema_file = domain.map(super::options::domain_file);
+        if let Some(ref sf) = schema_file {
+            if !sf.is_empty() {
+                inputs.push(sf.as_str());
+            }
+        }
+        let plugin_file = frontend_plugin.map(|p| p.to_string_lossy());
+        if let Some(ref pf) = plugin_file {
+            inputs.push(pf.as_ref());
+        }
+        let req_strs: Vec<_> = opts.req_files.iter().map(|p| p.to_string_lossy()).collect();
+        inputs.extend(req_strs.iter().map(|s| &**s));
+        if let Err(m) = super::options::keep_inputs(&[("--json-out", Some(out_path))], &inputs) {
+            return CliErr::msg(m).print_and_exit();
+        }
+    }
+
+    let is_python_dsfl = matched_vdom.is_none() && domain.is_some_and(is_python_domain_dir);
     let req = AuditRequest {
         specs: specs
             .iter()
@@ -1281,10 +1422,8 @@ pub(super) fn cmd_check_audit(
             return CliErr::msg(format!("cannot write {}: {e}", out_path.display()))
                 .print_and_exit();
         }
-        if !json_stdout {
-            print_human_audit_report(&report);
-        }
-    } else if json_stdout {
+    }
+    if json_stdout {
         if let Err(code) = super::trace_cmd::write_stdout(&format!("{encoded}\n")) {
             return code;
         }

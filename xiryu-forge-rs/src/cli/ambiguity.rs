@@ -2284,32 +2284,34 @@ pub(super) fn run_for_audit(
         compare_when: None,
     };
 
-    let inferred_internal: Vec<String> = if !input_actions.is_empty() {
-        let mut explicit_inputs: HashSet<String> = HashSet::new();
-        for raw in input_actions {
-            if let Some(parts) = split_top_level(raw) {
-                for p in parts {
-                    let s = crate::py_text::py_strip(p);
-                    if !s.is_empty() {
-                        explicit_inputs.insert(s.to_owned());
-                    }
-                }
-            }
+    if input_actions.is_empty() {
+        return Err(CliErr::msg(
+            "check --audit --audit-observe requires --audit-input-actions A,...",
+        ));
+    }
+    let resolved_inputs = resolve_action_group(&model, input_actions, "--audit-input-actions")?;
+    let input_set: HashSet<usize> = resolved_inputs.iter().copied().collect();
+    let mut inputs = Vec::new();
+    let mut internals = Vec::new();
+    let mut kinds = Vec::with_capacity(model.action_labels.len());
+    let mut inferred_internal = Vec::new();
+    for idx in 0..model.action_labels.len() {
+        if input_set.contains(&idx) {
+            inputs.push(idx);
+            kinds.push(ActionKind::Input);
+        } else {
+            internals.push(idx);
+            kinds.push(ActionKind::Internal);
+            inferred_internal.push(model.action_labels[idx].clone());
         }
-        model
-            .action_labels
-            .iter()
-            .zip(&model.action_xry_names)
-            .filter(|(label, xry)| {
-                !explicit_inputs.contains(label.as_str())
-                    && !explicit_inputs.contains(xry.as_str())
-            })
-            .map(|(label, _)| label.clone())
-            .collect()
-    } else {
-        Vec::new()
+    }
+    let part = ActionPartition {
+        externals: inputs.clone(),
+        inputs,
+        envs: Vec::new(),
+        internals,
+        kinds,
     };
-    let part = build_partition(&model, input_actions, &[], &inferred_internal)?;
     let obs_vars = resolve_observe(&model, observe)?;
     let effective_depth = model.sem.horizon;
     let cap = 50_000usize;

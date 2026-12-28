@@ -17,17 +17,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn xiryu_bin() -> PathBuf {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let exe = if cfg!(windows) { "xiryu.exe" } else { "xiryu" };
-    let release = manifest_dir.join("target").join("release").join(exe);
-    if release.is_file() {
-        return release;
-    }
-    let debug = manifest_dir.join("target").join("debug").join(exe);
-    if debug.is_file() {
-        return debug;
-    }
-    panic!("xiryu binary not built (expected {release:?} or {debug:?})");
+    PathBuf::from(env!("CARGO_BIN_EXE_xiryu"))
 }
 
 fn run_xiryu(args: &[&str]) -> (i32, String, String) {
@@ -356,4 +346,191 @@ fn check_audit_rejects_invalid_combinations_with_exit_2() {
             "expected exit 2 for {args:?}, got {code}\nstdout={stdout}\nstderr={stderr}"
         );
     }
+}
+
+#[test]
+fn check_audit_bounded_ltl_beyond_bound_returns_inconclusive_exit_3() {
+    if !require_solver() {
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("xiryu-audit-ltl-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("temp dir");
+    let spec_path = tmp.join("bounded_ltl.dsl");
+    std::fs::write(
+        &spec_path,
+        "\
+mode ltl
+horizon 2
+states s0, s1, s2, bad
+initial s0
+roles u
+transition ok1: s0 -> s1 by u
+transition ok_loop: s1 -> s1 by u
+transition go2: s0 -> s2 by u
+transition go3: s2 -> bad by u
+transition bad_loop: bad -> bad by u
+always_eventually state == s0 -> state == s1
+",
+    )
+    .expect("write bounded ltl spec");
+    let sp = spec_path.to_string_lossy().into_owned();
+    let (code, stdout, stderr) = run_xiryu(&[
+        "check",
+        "--audit",
+        "--json",
+        "--domain",
+        "workflow",
+        &sp,
+    ]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(code, 3, "expected INCONCLUSIVE exit 3, got {code}\nstdout={stdout}\nstderr={stderr}");
+    let doc = parse_json(&stdout).expect("valid audit JSON");
+    assert_eq!(doc.get("status").and_then(Json::as_str), Some("INCONCLUSIVE"));
+    assert_eq!(doc.get("exit_code").and_then(Json::as_i64), Some(3));
+    assert_eq!(doc.get("next_action").and_then(Json::as_str), Some("fix_model"));
+}
+
+#[test]
+fn check_audit_refuses_json_out_overwrite_of_inputs() {
+    let tmp = std::env::temp_dir().join(format!("xiryu-audit-overwrite-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("temp dir");
+    let spec_path = tmp.join("s.dsl");
+    let req_path = tmp.join("r.txt");
+    let orig_spec = "mode induction\nhorizon 1\nstates a\ninitial a\nroles u\ntransition go: a -> a by u\nforbid false\n";
+    let orig_req = "capability read: go by u\n";
+    std::fs::write(&spec_path, orig_spec).expect("write spec");
+    std::fs::write(&req_path, orig_req).expect("write req");
+    let sp = spec_path.to_string_lossy().into_owned();
+    let rp = req_path.to_string_lossy().into_owned();
+
+    let (c1, _, e1) = run_xiryu(&["check", "--audit", "--domain", "workflow", "--json-out", &sp, &sp]);
+    assert_eq!(c1, 2, "{e1}");
+    assert_eq!(std::fs::read_to_string(&spec_path).unwrap(), orig_spec);
+
+    let (c2, _, e2) = run_xiryu(&[
+        "check", "--audit", "--domain", "workflow", "--audit-req", &rp, "--json-out", &rp, &sp,
+    ]);
+    assert_eq!(c2, 2, "{e2}");
+    assert_eq!(std::fs::read_to_string(&req_path).unwrap(), orig_req);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn check_audit_accepts_native_verified_domain_sql_migration() {
+    if !require_solver() {
+        return;
+    }
+    let (code, stdout, stderr) = run_xiryu(&[
+        "check",
+        "--audit",
+        "--json",
+        "--domain",
+        "sql_migration",
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    assert!(
+        !stderr.contains("does not support custom Python DSFL domains"),
+        "sql_migration must resolve as native VerifiedDomain, not Python DSFL: {stderr}"
+    );
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let doc = parse_json(&stdout).expect("valid audit JSON");
+    assert_eq!(doc.get("schema").and_then(Json::as_str), Some("xiryu-audit/v1"));
+    assert_eq!(doc.get("status").and_then(Json::as_str), Some("PASS"));
+}
+
+#[test]
+fn check_audit_help_scan_exact_flags_preserve_golden_prefix() {
+    // Frozen golden case `tests/golden/help_detection.json`: `check --a --help` still exits 0.
+    let (c_a, out_a, err_a) = run_xiryu(&["check", "--a", "--help"]);
+    assert_eq!(c_a, 0, "{err_a}");
+    assert!(out_a.starts_with("usage:"), "{out_a}");
+
+    // Valid `--audit-req value --help` prints usage and exits 0.
+    let (c_ok, out_ok, err_ok) = run_xiryu(&["check", "--audit-req", "foo.txt", "--help"]);
+    assert_eq!(c_ok, 0, "{err_ok}");
+    assert!(out_ok.starts_with("usage:"), "{out_ok}");
+
+    // Missing value or explicit value on flag MUST fail closed with exit 2.
+    for args in [
+        vec!["check", "--audit-req", "--help"],
+        vec!["check", "--audit", "--audit-req", "--help"],
+        vec!["check", "--audit-observe", "--help"],
+        vec!["check", "--audit-input-actions", "--help"],
+        vec!["check", "--audit=bad", "--help"],
+        vec!["check", "--audit-structure=bad", "--help"],
+    ] {
+        let (code, _, stderr) = run_xiryu(&args);
+        assert_eq!(code, 2, "expected exit 2 for {args:?}, got {code}, stderr={stderr}");
+    }
+}
+
+#[test]
+fn check_audit_actor_expanded_input_actions_and_json_plus_json_out() {
+    if !require_solver() {
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("xiryu-audit-both-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("temp dir");
+    let json_out = tmp.join("audit.json");
+    let out_s = json_out.to_string_lossy().into_owned();
+
+    // M2: actor-expanded action label `run_readonly by llm_agent` resolves cleanly by index.
+    // M4: `--json` AND `--json-out` write BOTH stdout and file.
+    let (code, stdout, stderr) = run_xiryu(&[
+        "check",
+        "--audit",
+        "--json",
+        "--json-out",
+        &out_s,
+        "--audit-observe",
+        "read_done",
+        "--audit-input-actions",
+        "run_readonly by llm_agent",
+        "--domain",
+        "workflow",
+        "examples/agent_ops/tool_approval_safe.dsl",
+    ]);
+    let file_text = std::fs::read_to_string(&json_out).expect("json-out file must be written");
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert!(!stdout.trim().is_empty(), "--json stdout must not be suppressed by --json-out");
+    let sdoc = parse_json(&stdout).expect("valid stdout JSON");
+    let fdoc = parse_json(&file_text).expect("valid file JSON");
+    assert_eq!(sdoc.get("schema").and_then(Json::as_str), Some("xiryu-audit/v1"));
+    assert_eq!(sdoc.get("status").and_then(Json::as_str), fdoc.get("status").and_then(Json::as_str));
+    assert_eq!(
+        sdoc.get("stages")
+            .and_then(|s| s.get("ambiguity"))
+            .and_then(|a| a.get("status"))
+            .and_then(Json::as_str),
+        Some("NO_DIVERGENCE")
+    );
+}
+
+#[test]
+fn check_audit_rejects_m3_and_m5_unsupported_flag_combinations() {
+    let spec = "examples/agent_ops/tool_approval_safe.dsl";
+    let tmp = std::env::temp_dir().join(format!("xiryu-audit-m5-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("temp dir");
+    let xry_path = tmp.join("mini.xry");
+    std::fs::write(&xry_path, "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n")
+        .expect("write xry");
+    let xp = xry_path.to_string_lossy().into_owned();
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["check", "--audit", "--audit-observe", "shipments", "--domain", "workflow", spec],
+        vec!["check", "--audit", "--evidence", "--json", "--domain", "workflow", spec],
+        vec!["check", "--audit", "--full-trace", "--domain", "workflow", spec],
+        vec!["check", "--audit", "--verbose", "--domain", "workflow", spec],
+        vec!["check", "--audit", "--no-cache", &xp],
+        vec!["check", "--audit", "--require-reference", &xp],
+        vec!["check", "--audit", "--audit-strict", "--audit-meta", &xp],
+    ];
+    for args in cases {
+        let (code, stdout, stderr) = run_xiryu(&args);
+        assert_eq!(
+            code, 2,
+            "expected exit 2 for {args:?}, got {code}\nstdout={stdout}\nstderr={stderr}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
 }
