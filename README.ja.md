@@ -1,38 +1,10 @@
 # xiryu（犀龍）
 
-**Claude Code / Codex / Cursor / Antigravity に「数学的安全カーネル」を組み込む AI エージェント用スキル & 検証基盤。** 人間はコマンドを覚えず普通に頼むだけ — 信頼できない AI（龍）がモデル化・反例発見・修正・証明生成を自律実行し、外部依存ゼロの極小カーネル（犀：`xiryu-kernel` / `xiryu-tt`）がすべての証明を機械監査します。
+**Claude Code / Codex / Cursor / Antigravity に「数学的安全カーネル」を組み込む AI エージェント用スキル & 検証基盤。** 普段どおり頼むだけで信頼できない AI（龍）がモデル化・反例発見・修正・証明生成を自律実行し、外部依存ゼロの極小カーネル（犀：`xiryu-kernel` / `xiryu-tt`）がすべての証明を機械監査します。
 
-**初めての方は[公式サイト](https://caphtech.github.io/xiryu/ja/)からどうぞ。** 用途、3つの例、結果の読み方を順に説明しています（[セキュリティ検証ページ](https://caphtech.github.io/xiryu/ja/security/)も参照してください）。
-
-[English README](README.md) | [比較デモ](docs/demo-comparison.ja.md) | [AI エージェント用スキル](skills/xiryu/SKILL.md) | [Architecture (EN)](docs/architecture.en.md) | [DSL Reference (EN)](docs/dsl-reference.en.md) | [Declarative DSFLs (EN)](docs/declarative-dsfl.en.md) | [Python DSFLs (EN)](docs/domain-dsl.en.md) | [Refinement (EN)](docs/refinement.en.md)
+[公式サイト](https://caphtech.github.io/xiryu/ja/)（[セキュリティ検証](https://caphtech.github.io/xiryu/ja/security/)） | [English README](README.md) | [比較デモ](docs/demo-comparison.ja.md) | [AI エージェント用スキル](skills/xiryu/SKILL.md) | [Architecture (EN)](docs/architecture.en.md) | [DSL Reference (EN)](docs/dsl-reference.en.md) | [Declarative DSFLs (EN)](docs/declarative-dsfl.en.md) | [Python DSFLs (EN)](docs/domain-dsl.en.md) | [Refinement (EN)](docs/refinement.en.md)
 
 ---
-
-## 推奨ワークフロー（[導入判断](docs/dsfl-adoption.ja.md)）
-
-- **実装前に小さな DSFL で要求を固める:** 状態・操作順・権限・再試行・中断が関わる変更では、20 行程度の宣言的 DSFL を書き、`check`・`ambiguity`・`capability`・`judgment`・`diff` を回します（[手順](skills/xiryu/references/requirements-first.md)）。
-- **CI の `guard` パック:** 設定ファイルやゼロダウンタイム SQL マイグレーションの検査として `xiryu guard compose|k8s|terraform|postgres|mysql` を CI で実行します。
-- **実装の確認:** 実行ログを `trace check --domain` で照合し、再現確認した不具合は固定の `conformance --plan` 回帰テスト（[テストランナー用 SDK](sdk/README.md) で pytest / Vitest / Jest / cargo test / Swift Testing / JUnit 5 / Go から実行可）として残します。別実装や標準ライブラリがある場合は差分照合を使います。
-- **モデルを書かないケース:** 単純な計算・変換、状態を持たない処理、正解にできる既存実装がすでにある処理では DSFL を書かず、境界値の通常テストや差分照合を優先します。
-- **任意・探索/研究用の `xiryu test` ツール群:** `test plan`・`test source`・`test diagnose`・`test rank`・`test triage`・`test mutate` は、テスト不足や変異を調べる探索的ワークフローです（[`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md)・[`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md)）。CI の標準ゲートにはせず、提案は必ず再生と人間確認を経た仮説として扱ってください。
-
-## 他手法・既存ツールとの棲み分け（使わない場面を含む）
-
-棲み分けと導入判断の正本は本文書と [docs/dsfl-adoption.ja.md](docs/dsfl-adoption.ja.md) です（公式サイト `site/` は入門・デモ紹介に留めます）。xiryu は既存の検証系・仕様言語・リンターを置き換えるものではありません。
-
-| 比較軸 | 主な得意領域 | xiryu が補う領域 | 使い分けの目安 |
-| :--- | :--- | :--- | :--- |
-| **言語統合型の検証**（Blood / Rattle / Verus など） | 対象言語のメモリ安全性、境界検査、所有権、単一関数の純粋ロジック | 実行系（V8 / Swift / JVM / Python / Go / DB / インフラ）から検証を切り離し、言語の外側と複数ランタイムの契約境界を扱う | 関数内部やメモリ安全性は言語側と通常テストに任せ、インフラ・DB・運用手順やサービス間契約に xiryu を使う |
-| **独立仕様言語・ポリシー言語**（Quint / FizzBee / P 3.0 / Cedar など） | 分散プロトコルや状態機械の探索エコシステム、実行時の認可ポリシー評価 | 外部依存ゼロの極小カーネル（`xiryu-kernel` DRAT / `xiryu-tt`）＋宣言的 DSFL の 2 経路 1 ステップ翻訳検証＋必須の `Scope` / `unmodeled` 明示＋仕様健全性・変更監査スイート（`ambiguity`・`capability`・`judgment`・`diff`・`structure`・`meta`）＋任意の `codegraphen` 疎結合連携（[diff.md](skills/xiryu/references/diff.md)） | 専用の探索基盤や実行時認可評価が目的なら各言語を使う。最小 TCB の証明書監査・変更差分の機械照合・未モデル化範囲の明示を重視するときに xiryu を選ぶ |
-| **既存リンター・構成スキャナー**（Checkov / Trivy / OPA / Squawk など） | 単一リソースの IaC 規約、CVE スキャン、汎用ポリシー、単一 SQL 文の構文 lint ルール数 | `xiryu guard` で複数リソースの合成結果（例: 分割された SG の CIDR 和集合）やロールアウト相互作用の不具合（例: 無停止 SQL マイグレーション）を扱い、未モデル化範囲をフェイルクローズで明示する | 単一リソースの網羅的 lint や脆弱性検出は既存リンターを使い、`guard` は合成条件とデプロイ手順の相互作用チェックとして併用する（[実リポジトリ結果](docs/guard-corpus.md)） |
-
-**使わない場面:**
-- 単純な計算や変換、状態を持たない処理、正解にできる既存実装・標準ライブラリがある処理（境界値の通常テストや差分照合で足りる）。
-- メモリ安全性・境界検査・所有権・単一関数の純粋ロジック（言語機能・言語統合型検証・ユニットテストに任せる）。
-- 単一リソースの IaC 規約チェック、CVE スキャン、単一 SQL 文の構文 lint、実行時の認可ポリシー評価（Checkov / Trivy / OPA / Squawk / Cedar 等を使う）。
-- 単一の散文仕様書を読むだけで欠陥検出数を増やしたい場合（平文チェックリストとの盲検比較 2 本では天井付近で優位差は確認できていない。根拠は [docs/dsfl-adoption.ja.md](docs/dsfl-adoption.ja.md)）。
-- セキュリティ検証を xiryu 単独で完結させたい場合（[research/security-eval/README.md](research/security-eval/README.md) の合成 18 ケース実測では欠陥 `9/9`・フェイルクローズ `2/2`・誤警報 `0/4`・0.82 秒の一方、暗黙タイミング差・SQLi 等のテイント・ログ未記録バイパスの盲点 `3/3` が exit `0` で素通りする。SAST・Checkov/Trivy・Fuzzing・WORM ログ・独立レビューと併用する）。
-- 通常テストや独立したコードレビューの代わりを期待する場合（実際の変更 5 件とも、全テスト通過後の独立レビューで不具合が見つかった）。
 
 ## AI エージェントで 60 秒体験（コマンドを覚える必要なし）
 
@@ -42,7 +14,7 @@
    curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill
    ```
 
-   *（`git` / Python なしのネイティブコマンドのみ: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`。ネイティブ Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`）*
+   *（ネイティブコマンドには `git` / Python 不要。`mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`、ネイティブ Windows は `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu` も利用可能）*
 
 2. **AI エージェントに普段どおり質問する:**
    - *「この 3 台構成のローリングデプロイで、クォーラムが壊れることはない？」*
@@ -62,6 +34,16 @@
    ```
 
 素の AI レビューとの違いは [比較デモ](docs/demo-comparison.ja.md) をご覧ください（`./scripts/demo_side_by_side.sh --no-pause` で実機再現できます）。
+
+## 3 つの標準入口（[導入判断](docs/dsfl-adoption.ja.md)）
+
+1. **AI エージェントとの要件固め（DSFL）:** 状態・操作順・権限・再試行・中断が関わる変更では、AI が 20 行程度の宣言的 DSFL を生成・更新して `check`・`ambiguity`・`capability`・`judgment`・`diff` を回し、人間は未決の業務判断（`ambiguity` / `judgment` の境界）だけを決めます（[手順](skills/xiryu/references/requirements-first.md)）。
+2. **CI のゼロモデルガード:** モデルを書かずに `xiryu guard compose|k8s|k8s_rbac|aws_iam|openapi|terraform|postgres|mysql` を CI で実行し、設定ファイルやゼロダウンタイム SQL マイグレーションを検査します（[guard](docs/guard.en.md)）。
+3. **PR 境界の一括契約ゲート:** `xiryu contract check` で仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`diff` + `judgment --baseline`）・実行ログ照合（`trace check --map`）をまとめて検査します（[契約ゲート](skills/xiryu/references/contract-gate.md)）。
+
+- **実装の確認:** 実行ログを `trace check --domain` で照合し、再現確認した不具合は固定の `conformance --plan` 回帰テスト（[テストランナー用 SDK](sdk/README.md) で pytest / Vitest / Jest / cargo test / Swift Testing / JUnit 5 / Go から実行可）として残します。別実装や標準ライブラリがある場合は差分照合を使います。
+- **モデルを書かないケース:** 単純な計算・変換、状態を持たない処理、正解にできる既存実装がすでにある処理では DSFL を生成せず（モデルを書かず）、境界値の通常テストや差分照合を優先します。
+- **任意・探索/研究用の `xiryu test` ツール群:** `test plan`・`test source`・`test diagnose`・`test rank`・`test triage`・`test mutate` は、テスト不足や変異を調べる探索的ワークフローです（[`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md)・[`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md)）。CI の標準ゲートにはせず、提案は必ず再生と人間確認を経た仮説として扱ってください。
 
 ---
 
@@ -141,6 +123,26 @@ $ echo $?
 上の `-o` はコミット済みの `tf_split_sg_extracted.dsl` を同じ内容で書き直します。グループを片方だけ付けた場合、抽出結果は「広い公開」（`broad_public_db_exposed`）にはなりますが `public_db_exposed` にはなりません。
 
 出力の読み方: `VIOLATION` の反例は独立した明示状態探索でも見つかったものです（`Assurance: declarative+tv+explore`）。`1-step TV passed (N obligations kernel-checked)` は、この入力をソルバ用の論理式へ翻訳した結果が、独立に構築した意味論と 1 ステップ同値であることを証明し、その DRAT 証明をすべて `xiryu-kernel` が受理したという意味です。`VERIFIED` は判定の根拠となる UNSAT 証明書をすべてカーネルが受理したという意味です。証明していないこと: `.dsl` のモデルが実システムと一致すること、（`domain extract` では）抽出器がプランを正しく読んだこと。`Detail:` 行の時間は実行ごとに変わります。これらのコマンドは Python なしのネイティブバイナリで動きます。`tests/test_cli_coverage.py` がこのブロックを（ネイティブと `xiryu-forge/delegate.py` の両方で）実行し、出力と終了コードを照合します。
+
+---
+
+## 他手法・既存ツールとの棲み分け（使わない場面を含む）
+
+棲み分けと導入判断の正本は本文書と [docs/dsfl-adoption.ja.md](docs/dsfl-adoption.ja.md) です（公式サイト `site/` は入門・デモ紹介に留めます）。xiryu は既存の検証系・仕様言語・リンターを置き換えるものではありません。
+
+| 比較軸 | 主な得意領域 | xiryu が補う領域 | 使い分けの目安 |
+| :--- | :--- | :--- | :--- |
+| **言語統合型の検証**（Blood / Rattle / Verus など） | 対象言語のメモリ安全性、境界検査、所有権、単一関数の純粋ロジック | 実行系（V8 / Swift / JVM / Python / Go / DB / インフラ）から検証を切り離し、言語の外側と複数ランタイムの契約境界を扱う | 関数内部やメモリ安全性は言語側と通常テストに任せ、インフラ・DB・運用手順やサービス間契約に xiryu を使う |
+| **独立仕様言語・ポリシー言語**（Quint / FizzBee / P 3.0 / Cedar など） | 分散プロトコルや状態機械の探索エコシステム、実行時の認可ポリシー評価 | 外部依存ゼロの極小カーネル（`xiryu-kernel` DRAT / `xiryu-tt`）＋宣言的 DSFL の 2 経路 1 ステップ翻訳検証＋必須の `Scope` / `unmodeled` 明示＋仕様健全性・変更監査スイート（`ambiguity`・`capability`・`judgment`・`diff`・`structure`・`meta`）＋任意の `codegraphen` 疎結合連携（[diff.md](skills/xiryu/references/diff.md)） | 専用の探索基盤や実行時認可評価が目的なら各言語を使う。最小 TCB の証明書監査・変更差分の機械照合・未モデル化範囲の明示を重視するときに xiryu を選ぶ |
+| **既存リンター・構成スキャナー**（Checkov / Trivy / OPA / Squawk など） | 単一リソースの IaC 規約、CVE スキャン、汎用ポリシー、単一 SQL 文の構文 lint ルール数 | `xiryu guard` で複数リソースの合成結果（例: 分割された SG の CIDR 和集合）やロールアウト相互作用の不具合（例: 無停止 SQL マイグレーション）を扱い、未モデル化範囲をフェイルクローズで明示する | 単一リソースの網羅的 lint や脆弱性検出は既存リンターを使い、`guard` は合成条件とデプロイ手順の相互作用チェックとして併用する（[実リポジトリ結果](docs/guard-corpus.md)） |
+
+**使わない場面:**
+- 単純な計算や変換、状態を持たない処理、正解にできる既存実装・標準ライブラリがある処理（境界値の通常テストや差分照合で足りる）。
+- メモリ安全性・境界検査・所有権・単一関数の純粋ロジック（言語機能・言語統合型検証・ユニットテストに任せる）。
+- 単一リソースの IaC 規約チェック、CVE スキャン、単一 SQL 文の構文 lint、実行時の認可ポリシー評価（Checkov / Trivy / OPA / Squawk / Cedar 等を使う）。
+- 単一の散文仕様書を読むだけで欠陥検出数を増やしたい場合（平文チェックリストとの盲検比較 2 本では天井付近で優位差は確認できていない。根拠は [docs/dsfl-adoption.ja.md](docs/dsfl-adoption.ja.md)）。
+- セキュリティ検証を xiryu 単独で完結させたい場合（[research/security-eval/README.md](research/security-eval/README.md) の合成 18 ケース実測では欠陥 `9/9`・フェイルクローズ `2/2`・誤警報 `0/4`・0.82 秒の一方、暗黙タイミング差・SQLi 等のテイント・ログ未記録バイパスの盲点 `3/3` が exit `0` で素通りする。SAST・Checkov/Trivy・Fuzzing・WORM ログ・独立レビューと併用する）。
+- 通常テストや独立したコードレビューの代わりを期待する場合（実際の変更 5 件とも、全テスト通過後の独立レビューで不具合が見つかった）。
 
 ---
 

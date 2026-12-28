@@ -1,38 +1,10 @@
 # xiryu (犀龍)
 
-**Give your AI coding agent (Claude Code, Codex, Cursor, Antigravity) a mathematical safety kernel.** You ask in plain language — an Untrusted AI (龍, *dragon*) models your change, catches counterexamples, fixes them, and generates proofs, while minimal zero-dependency Trusted Kernels (`xiryu-kernel` & `xiryu-tt` — 犀, *sai*) mechanically audit every proof.
+**Give your AI coding agent (Claude Code, Codex, Cursor, Antigravity) a mathematical safety kernel** — ask in plain language and an Untrusted AI (龍, *dragon*) models your change, catches counterexamples, fixes them, and generates proofs, while minimal zero-dependency Trusted Kernels (`xiryu-kernel` & `xiryu-tt` — 犀, *sai*) mechanically audit every proof.
 
-**New to xiryu? Start with the [website](https://caphtech.github.io/xiryu/):** what it is for, three worked examples and how to read the results (see also the [security verification page](https://caphtech.github.io/xiryu/security/)).
-
-[日本語 README](README.ja.md) | [Side-by-Side Demo](docs/demo-comparison.md) | [AI Agent Skill](skills/xiryu/SKILL.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Declarative DSFLs](docs/declarative-dsfl.en.md) | [Python DSFLs](docs/domain-dsl.en.md) | [Refinement](docs/refinement.en.md)
+[Website](https://caphtech.github.io/xiryu/) ([Security](https://caphtech.github.io/xiryu/security/)) | [日本語 README](README.ja.md) | [Side-by-Side Demo](docs/demo-comparison.md) | [AI Agent Skill](skills/xiryu/SKILL.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Declarative DSFLs](docs/declarative-dsfl.en.md) | [Python DSFLs](docs/domain-dsl.en.md) | [Refinement](docs/refinement.en.md)
 
 ---
-
-## Recommended workflows ([adoption guidance](docs/dsfl-adoption.ja.md))
-
-- **Settle requirements before implementing:** for changes involving state, operation order, permissions, retries, or interruption, write a small (~20-line) declarative DSFL and run `check`, `ambiguity`, `capability`, `judgment`, and `diff` ([guide](skills/xiryu/references/requirements-first.md)).
-- **CI guard packs:** run `xiryu guard compose|k8s|terraform|postgres|mysql` directly in CI for configuration and zero-downtime SQL migration checks.
-- **Implementation checks:** replay runtime logs with `trace check --domain`, keep fixed regression `conformance --plan` cases (runnable in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5, and Go via the [test runner SDKs](sdk/README.md)), or run differential checks against an existing reference implementation.
-- **When not to write a model:** skip DSFL modeling for plain calculations or conversions, stateless transforms, or when an existing reference implementation already serves as the oracle — test boundaries directly or run differential checks instead.
-- **Optional / exploratory `xiryu test` tools:** `test plan`, `test source`, `test diagnose`, `test rank`, `test triage`, and `test mutate` are exploratory adequacy, PBT, and mutation workflows documented in [`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md) and [`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md). They are **not** default CI gates; treat their outputs as hypotheses for manual review.
-
-## Where xiryu fits (and when not to use it)
-
-This README and [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md) are the single source of truth for positioning and adoption decisions (the website in `site/` stays introductory). xiryu complements existing verification tools, spec languages, and linters rather than replacing them:
-
-| Comparison axis | Best suited for | What xiryu adds | Practical boundary |
-| :--- | :--- | :--- | :--- |
-| **Language-integrated verification** (e.g., Blood, Rattle, Verus) | Memory safety, bounds checks, ownership, and single-function pure logic inside a host language | Decouples formal checks from runtime choice (V8 / Swift / JVM / Python / Go / DB / infra) | Leave memory safety, bounds checks, and pure single-function logic to the language and normal tests; use xiryu outside the language (infra/DB/ops) and at multi-runtime contract boundaries |
-| **Independent spec / policy languages** (e.g., Quint, FizzBee, P 3.0, Cedar) | Dedicated distributed-protocol modeling/simulation ecosystems or runtime authorization policy evaluation | Zero-dependency minimal proof kernels (`xiryu-kernel` DRAT / `xiryu-tt`), two-path 1-step translation validation on declarative DSFLs, mandatory `Scope` / `unmodeled` disclosure, spec-health & change-audit suite (`ambiguity`, `capability`, `judgment`, `diff`, `structure`, `meta`), and an optional loose `codegraphen` bridge ([diff.md](skills/xiryu/references/diff.md)) | Use dedicated ecosystems for deep protocol simulation or runtime authz evaluation; choose xiryu when minimal-TCB proof auditing, mechanical change checks, and explicit `unmodeled` boundaries matter |
-| **Existing linters / scanners** (e.g., Checkov, Trivy, OPA, Squawk) | Broad single-resource IaC lint rule counts, CVE scanning, general org policies, and single-statement SQL syntax lint | `xiryu guard` targets multi-resource composition (e.g., union of split security groups exposing a DB) and concurrent rollout interaction bugs (e.g., zero-downtime SQL migrations interleaved with old/new app releases), failing closed with explicit `Scope` / `unmodeled` | Keep Checkov/Trivy/OPA/Squawk for broad single-resource rules and CVEs; add `xiryu guard` for composition and rollout interaction checks ([corpus results](docs/guard-corpus.md)) |
-
-**When NOT to use xiryu:**
-- Plain calculations, conversions, stateless transforms, or code with an existing reference oracle — test boundaries directly or run differential checks instead.
-- Memory safety, bounds checks, ownership, or single-function pure logic — rely on your language's type system, language-integrated verification, and unit tests.
-- Broad single-resource IaC lint, container CVE scanning, single-statement SQL syntax checks, or runtime authorization evaluation — use Checkov, Trivy, OPA, Squawk, or Cedar.
-- Expecting a defect-count uplift on a single prose spec alone — in two blind comparisons against plain-text checklists recorded in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), both groups reached the ceiling with no established difference. Model when mechanical re-checking (`diff` / `judgment` / `trace check --domain`) is worth maintaining.
-- Security verification without pairing complementary tools — the reproducible 18-case evaluation in [`research/security-eval/README.md`](research/security-eval/README.md) (`9/9` defects, `2/2` fail-closed refusals, `0/4` benign false alarms, **0.82 s**) explicitly documents three blind spots (`3/3` passing exit `0`): implicit timing/error side channels, SQLi/XSS taint strings (use SAST such as CodeQL/Semgrep), and unlogged bypasses (use WORM logs, mandatory proxies, and independent review).
-- Replacing unit tests or independent code review — in all five real changes evaluated in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), independent review still found bugs after tests passed.
 
 ## 60-second quickstart with your AI agent (no CLI commands to memorize)
 
@@ -42,7 +14,7 @@ This README and [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md) are the s
    curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill
    ```
 
-   *(No Python is needed for native commands. Also available: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
+   *(No `git` or Python is needed for native commands. Also available: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
 
 2. **Ask your AI agent in plain language:**
    - *"Can this 3-node rolling deploy break quorum?"*
@@ -62,6 +34,16 @@ This README and [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md) are the s
    ```
 
 See the [Side-by-Side Demo](docs/demo-comparison.md) (Plain AI Review vs. AI Agent + `xiryu` Skill) or run `./scripts/demo_side_by_side.sh --no-pause`.
+
+## Three standard entrances ([adoption guidance](docs/dsfl-adoption.ja.md))
+
+1. **AI-driven requirements-first DSFL:** for changes involving state, operation order, permissions, retries, or interruption, your AI agent generates and updates a small (~20-line) declarative DSFL and runs `check`, `ambiguity`, `capability`, `judgment`, and `diff`; humans decide open `ambiguity` / `judgment` business boundaries ([guide](skills/xiryu/references/requirements-first.md)).
+2. **Zero-model CI guard:** run `xiryu guard compose|k8s|k8s_rbac|aws_iam|openapi|terraform|postgres|mysql` directly in CI for configuration and zero-downtime SQL migration checks ([guard docs](docs/guard.en.md)).
+3. **PR boundary contract gate:** run `xiryu contract check` to bundle spec health (`check --evidence` + optional `capability` / `structure`), change drift (`diff` + `judgment --baseline`), and runtime log verification (`trace check --map`) in one PR gate ([contract gate](skills/xiryu/references/contract-gate.md)).
+
+- **Implementation checks:** replay runtime logs with `trace check --domain`, keep fixed regression `conformance --plan` cases (runnable in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5, and Go via the [test runner SDKs](sdk/README.md)), or run differential checks against an existing reference implementation.
+- **When not to write a model:** skip DSFL modeling for plain calculations or conversions, stateless transforms, or when an existing reference implementation already serves as the oracle — test boundaries directly or run differential checks instead.
+- **Optional / exploratory `xiryu test` tools:** `test plan`, `test source`, `test diagnose`, `test rank`, `test triage`, and `test mutate` are exploratory adequacy, PBT, and mutation workflows documented in [`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md) and [`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md). They are **not** default CI gates; treat their outputs as hypotheses for manual review.
 
 ---
 
@@ -163,6 +145,26 @@ kernel. What is *not* proved: that the `.dsl` model matches your real system, an
 extractor read the plan correctly. Timings in the `Detail:` line differ per run. These commands run in the native
 binary without Python; `tests/test_cli_coverage.py` runs this block (native and `xiryu-forge/delegate.py`) and compares output and
 exit codes.
+
+---
+
+## Where xiryu fits (and when not to use it)
+
+This README and [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md) are the single source of truth for positioning and adoption decisions (the website in `site/` stays introductory). xiryu complements existing verification tools, spec languages, and linters rather than replacing them:
+
+| Comparison axis | Best suited for | What xiryu adds | Practical boundary |
+| :--- | :--- | :--- | :--- |
+| **Language-integrated verification** (e.g., Blood, Rattle, Verus) | Memory safety, bounds checks, ownership, and single-function pure logic inside a host language | Decouples formal checks from runtime choice (V8 / Swift / JVM / Python / Go / DB / infra) | Leave memory safety, bounds checks, and pure single-function logic to the language and normal tests; use xiryu outside the language (infra/DB/ops) and at multi-runtime contract boundaries |
+| **Independent spec / policy languages** (e.g., Quint, FizzBee, P 3.0, Cedar) | Dedicated distributed-protocol modeling/simulation ecosystems or runtime authorization policy evaluation | Zero-dependency minimal proof kernels (`xiryu-kernel` DRAT / `xiryu-tt`), two-path 1-step translation validation on declarative DSFLs, mandatory `Scope` / `unmodeled` disclosure, spec-health & change-audit suite (`ambiguity`, `capability`, `judgment`, `diff`, `structure`, `meta`), and an optional loose `codegraphen` bridge ([diff.md](skills/xiryu/references/diff.md)) | Use dedicated ecosystems for deep protocol simulation or runtime authz evaluation; choose xiryu when minimal-TCB proof auditing, mechanical change checks, and explicit `unmodeled` boundaries matter |
+| **Existing linters / scanners** (e.g., Checkov, Trivy, OPA, Squawk) | Broad single-resource IaC lint rule counts, CVE scanning, general org policies, and single-statement SQL syntax lint | `xiryu guard` targets multi-resource composition (e.g., union of split security groups exposing a DB) and concurrent rollout interaction bugs (e.g., zero-downtime SQL migrations interleaved with old/new app releases), failing closed with explicit `Scope` / `unmodeled` | Keep Checkov/Trivy/OPA/Squawk for broad single-resource rules and CVEs; add `xiryu guard` for composition and rollout interaction checks ([corpus results](docs/guard-corpus.md)) |
+
+**When NOT to use xiryu:**
+- Plain calculations, conversions, stateless transforms, or code with an existing reference oracle — test boundaries directly or run differential checks instead.
+- Memory safety, bounds checks, ownership, or single-function pure logic — rely on your language's type system, language-integrated verification, and unit tests.
+- Broad single-resource IaC lint, container CVE scanning, single-statement SQL syntax checks, or runtime authorization evaluation — use Checkov, Trivy, OPA, Squawk, or Cedar.
+- Expecting a defect-count uplift on a single prose spec alone — in two blind comparisons against plain-text checklists recorded in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), both groups reached the ceiling with no established difference. Model when mechanical re-checking (`diff` / `judgment` / `trace check --domain`) is worth maintaining.
+- Security verification without pairing complementary tools — the reproducible 18-case evaluation in [`research/security-eval/README.md`](research/security-eval/README.md) (`9/9` defects, `2/2` fail-closed refusals, `0/4` benign false alarms, **0.82 s**) explicitly documents three blind spots (`3/3` passing exit `0`): implicit timing/error side channels, SQLi/XSS taint strings (use SAST such as CodeQL/Semgrep), and unlogged bypasses (use WORM logs, mandatory proxies, and independent review).
+- Replacing unit tests or independent code review — in all five real changes evaluated in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), independent review still found bugs after tests passed.
 
 ---
 
