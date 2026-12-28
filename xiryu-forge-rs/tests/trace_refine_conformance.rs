@@ -644,7 +644,7 @@ fn keep_inputs_and_certificate_collision_refusal_exit_2() {
 
     let mut cert_collision = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
     cert_collision.certificate_dir = Some(PathBuf::from("/tmp/certs"));
-    cert_collision.json_out = Some("/tmp/certs/trace0.cnf".to_owned());
+    cert_collision.json_out = Some(PathBuf::from("/tmp/certs").join("trace0.cnf").display().to_string());
     let loader2 = XryLoader::ok();
     let err = engine
         .run(&cert_collision, &loader2, &FakeCertifier::accept(0), &FakeSink::default())
