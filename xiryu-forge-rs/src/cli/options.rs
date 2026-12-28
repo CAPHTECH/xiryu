@@ -145,16 +145,46 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
         return Ok(());
     }
     let mut files: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut queue: Vec<(PathBuf, usize)> = files.iter().map(|p| (p.clone(), 0)).collect();
+    let mut seen_d0: HashSet<(PathBuf, PathBuf)> = HashSet::new();
+    let mut seen_nested: HashSet<PathBuf> = HashSet::new();
     let mut next = 0;
-    while let Some(mut file) = files.get(next).cloned() {
+    while let Some((mut file, depth)) = queue.get(next).cloned() {
         if file.is_dir() {
             file.push("domain.toml");
-            files[next] = file.clone();
+            files.push(file.clone());
         }
         next += 1;
-        if file.canonicalize().is_ok_and(|p| p.is_file() && seen.insert(p)) {
-            files.extend(named_files(&file));
+        if let Ok(canon) = file.canonicalize() {
+            if !canon.is_file() {
+                continue;
+            }
+            // Match `resolve_includes` (raw parent at depth 0, canonical parent when nested) AND
+            // `schema.rs` (canonical parent for TOML `extends`); dedup depth 0 by `(raw_parent, canon)`
+            // so distinct symlinks to the same file both protect their own sibling includes.
+            let children = if depth == 0 {
+                let raw_parent = std::path::absolute(&file)
+                    .ok()
+                    .and_then(|a| a.parent().map(Path::to_path_buf))
+                    .unwrap_or_else(|| file.parent().unwrap_or(Path::new("")).to_path_buf());
+                if !seen_d0.insert((raw_parent, canon.clone())) {
+                    continue;
+                }
+                let mut c = named_files(&file);
+                if canon != file {
+                    c.extend(named_files(&canon));
+                }
+                c
+            } else {
+                if !seen_nested.insert(canon.clone()) {
+                    continue;
+                }
+                named_files(&canon)
+            };
+            for child in children {
+                files.push(child.clone());
+                queue.push((child, depth + 1));
+            }
         }
     }
     let names: Vec<_> = files.iter().map(|p| p.to_string_lossy()).collect();
@@ -162,7 +192,7 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
 }
 
 /// The files in `include PATH` lines and in the `extends` of a domain. Read as text, so that a mistake elsewhere hides none.
-fn named_files(file: &Path) -> Vec<PathBuf> {
+pub(super) fn named_files(file: &Path) -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(file) else { return vec![] };
     let folder = file.parent().unwrap_or(Path::new(""));
     let text = String::from_utf8_lossy(&bytes);

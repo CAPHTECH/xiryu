@@ -172,8 +172,8 @@ class ArchiveE2ETest(unittest.TestCase):
     def test_delegated_rows_added_later_get_a_generic_check(self):
         # Rows other changes may add: a real xiryu-forge/delegate.py command passes through the generic checks (and is
         # listed in the notes); a command xiryu-forge/delegate.py does not have fails them instead of passing vacuously.
-        anchor = "| `trace attest` | delegated |"
-        extra = ("| `trace attest` (again) | delegated | |\n| `frobnicate` | delegated | |\n"
+        anchor = "| `test` | delegated |"
+        extra = ("| `test source` (again) | delegated | |\n| `frobnicate` | delegated | |\n"
                  "| `trace frob` | delegated | |\n")
         self.assertEqual(self.readme.count(anchor), 1)
         text = self.readme.replace(anchor, extra + anchor, 1)
@@ -183,7 +183,7 @@ class ArchiveE2ETest(unittest.TestCase):
         for prefix in ("phase A fail-closed: generic check", "phase C: generic check"):
             note = [n for n in notes if n.startswith(prefix)]
             self.assertEqual(len(note), 1, notes)
-            for cell in ("`trace attest` (again)", "`frobnicate`", "`trace frob`"):
+            for cell in ("`test source` (again)", "`frobnicate`", "`trace frob`"):
                 self.assertIn(repr(cell), note[0])
         heads = sorted(p.split(":")[0] for p in probs)
         self.assertEqual(heads, [
