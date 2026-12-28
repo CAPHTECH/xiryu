@@ -160,7 +160,7 @@
 //!   Evaluates the disjunction of `spec.forbids` (`forbid` / negated `invariant` lines) along
 //!   surviving paths in the pruned belief graph. If every complete explanation passes through a
 //!   forbidden state, the trace is [`TraceRefineStatus::PropertyViolated`] with
-//!   [`ReasonCode::ForbidReached`] (exit 1) and `failed_step` = first dead step. If only some
+//!   [`ReasonCode::ForbidReached`] (exit 1) and `failed_step` = first dead step.
 //!   - When `--check-properties` is enabled and every surviving explanation hits a forbid,
 //!     `diagnostic.item` MUST be the lexicographically smallest (`BTreeSet`-sorted, deduplicated)
 //!     rendered forbid text at `failed_step` (`trace_refine.py:2231-2238`), NOT the first declared
@@ -227,6 +227,14 @@
 //!     - `near_miss.failing_effect` (and `failing_guard`/`failing_trans`) MUST render the failing
 //!       boolean AST conjunct(s) (e.g. `"next.sod_ok"`), NOT the action name; `_effect_core` strips
 //!       the automatic frame conjunct when `frame_vars` is non-empty.
+//!   - `EXCESSIVE_IGNORE` warning (`trace_refine.py:2803-2805`): exact detail format
+//!     `"{ignored} JSON leaf values were covered only by `ignore`, more than the {read} read by a mapping"`.
+//!   - `assurance_warnings` order (`trace_refine.py:2912, 2925-2937`): `obs_audit` warnings
+//!     (`"{code}: {detail}"`), then depth warnings (`UNCHECKED_START:` or `BMC_BOUND_EXCEEDED:`),
+//!     then `FORBID_POSSIBLE:` warnings (always **after** depth warnings).
+//!   - Suppressed/withheld `KERNEL_ACCEPTED` certificate text line (`cnf: None, drat: None`):
+//!     format with `detail` (e.g. `"[trace]   certificate: KERNEL_ACCEPTED ({detail})"`), NEVER
+//!     blank path placeholders like `"KERNEL_ACCEPTED   (prefix of ... steps)"`.
 //!   - **Exact text report parity (`trace_refine.py:3025-3094`, `tests/golden/spec_ir.golden.json`)**:
 //!     `format_text_report` MUST match `trace_refine.py::format_text_report`:
 //!     - `[trace] Result: {status}`
@@ -763,6 +771,10 @@ pub struct PendingCertificate {
 pub trait ReportSink {
     /// Validate that `json_out` does not overwrite any path in `inputs` or any `trace[0-9]+.(cnf|drat)`
     /// inside `certificate_dir`. MUST be called before invoking [`SpecLoader`] or writing any file.
+    ///
+    /// Implementations that pre-resolve additional protected paths (such as recursive domain
+    /// `extends` files discovered by the host CLI) MUST union/preserve them rather than allowing
+    /// the engine's `inputs` slice to overwrite or narrow the protected set.
     fn check_output_path(
         &self,
         json_out: Option<&str>,
@@ -780,9 +792,15 @@ pub trait ReportSink {
         drat_bytes: &[u8],
     ) -> Result<(PathBuf, PathBuf), TraceRefineError>;
 
-    /// Persist a complete batch of accepted certificates atomically (preflight all destinations,
-    /// stage exclusively, publish, and roll back on failure). Defaults to sequential
-    /// [`Self::write_certificate`] calls for simple test doubles.
+    /// Persist a complete batch of accepted certificates.
+    ///
+    /// Production host sinks (e.g. `HostReportSink`) MUST implement atomic batch publication:
+    /// preflight all destinations against protected paths and duplicates, stage exclusively
+    /// (`create_new(true)`), back up existing targets, publish, and roll back / surface any
+    /// recovery error on failure.
+    ///
+    /// The default implementation is a sequential fallback calling [`Self::write_certificate`]
+    /// **without** rollback, intended only for simple in-memory test doubles.
     fn write_certificates(
         &self,
         certs: &[PendingCertificate],

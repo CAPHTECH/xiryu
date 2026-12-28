@@ -1572,3 +1572,89 @@ forbid x and h
         Some("x and h")
     );
 }
+
+/// Oracle: Codex #153 Majors/Minors #3/#4, `trace_refine.py:2803-2805, 2912, 2925-2937` —
+/// - suppressed `KERNEL_ACCEPTED` cert text includes `detail` (never blank path placeholders)
+/// - `FORBID_POSSIBLE` appears AFTER `UNCHECKED_START` / `BMC_BOUND_EXCEEDED` depth warnings
+/// - `EXCESSIVE_IGNORE` uses exact `trace_refine.py` wording.
+#[test]
+fn withheld_cert_text_warning_order_and_excessive_ignore_wording() {
+    struct SeqCertifier {
+        outcomes: RefCell<std::collections::VecDeque<KernelCertResult>>,
+    }
+    impl KernelCertifier for SeqCertifier {
+        fn check_sat(&self, cnf: &CompiledCnf) -> Result<KernelSatResult, TraceRefineError> {
+            Ok(solve_dpll(cnf))
+        }
+        fn certify_unsat(&self, _cnf: &CompiledCnf) -> Result<KernelCertResult, TraceRefineError> {
+            Ok(self.outcomes.borrow_mut().pop_front().unwrap_or(KernelCertResult::Rejected {
+                detail: "rejected".to_owned(),
+            }))
+        }
+    }
+
+    let engine = DefaultTraceRefineEngine;
+
+    // 1. Withheld cert text includes `detail`, never empty path placeholders.
+    let bad_trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let mut cert_req = base_req(SIMPLE_SPEC, SIMPLE_OBS, bad_trace);
+    cert_req.traces.push(TraceInput { name: "t2.json".to_owned(), text: bad_trace.to_owned() });
+    cert_req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let seq = SeqCertifier {
+        outcomes: RefCell::new([
+            KernelCertResult::Accepted {
+                cnf_bytes: b"p cnf 1 1\n1 0\n-1 0\n".to_vec(),
+                drat_bytes: b"0\n".to_vec(),
+            },
+            KernelCertResult::Rejected { detail: "rejected".to_owned() },
+        ].into()),
+    };
+    let cert_report = engine
+        .run(&cert_req, &XryLoader::ok(), &seq, &FakeSink::default())
+        .expect("mixed accepted+rejected must return REJECTED report");
+    let cert_text = engine.format_text_report(&cert_report);
+    assert!(!cert_text.contains("KERNEL_ACCEPTED   (prefix"));
+    let withheld_detail = cert_report.traces[0]
+        .certificate
+        .as_ref()
+        .expect("trace0 cert metadata required")
+        .detail
+        .as_str();
+    assert!(!withheld_detail.is_empty());
+    assert!(cert_text.contains(withheld_detail));
+
+    // 2. `obs_audit` warnings -> `UNCHECKED_START` -> `FORBID_POSSIBLE`.
+    let spec = "\
+mode bmc
+steps 2
+enum vis = a | b
+var secret
+init vis == a
+forbid secret
+";
+    let obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\nhidden = [\"secret\"]\nignore = [\"$.x\", \"$.y\"]\n[map]\nvis = \"$.v\"\n"
+    );
+    let mut warn_req = base_req(spec, &obs, r#"{"steps":[{"state":{"v":"a","x":1,"y":2}}]}"#);
+    warn_req.check_init = false;
+    warn_req.check_properties = true;
+    let warn_report = engine
+        .run(&warn_req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("warning order trace must conform");
+    let ign_idx = warn_report
+        .assurance_warnings
+        .iter()
+        .position(|w| w == "EXCESSIVE_IGNORE: 2 JSON leaf values were covered only by `ignore`, more than the 1 read by a mapping")
+        .expect("exact EXCESSIVE_IGNORE wording required");
+    let depth_idx = warn_report
+        .assurance_warnings
+        .iter()
+        .position(|w| w.starts_with("UNCHECKED_START:"))
+        .expect("UNCHECKED_START warning required");
+    let fp_idx = warn_report
+        .assurance_warnings
+        .iter()
+        .position(|w| w.starts_with("FORBID_POSSIBLE:"))
+        .expect("FORBID_POSSIBLE warning required");
+    assert!(ign_idx < depth_idx && depth_idx < fp_idx);
+}
