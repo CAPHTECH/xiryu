@@ -128,16 +128,24 @@ def run(config, ids, driver):
         raise TimeoutError("runner timed out or was cancelled")
 
     previous = signal.signal(signal.SIGTERM, stop)
+    child = None
     try:
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-            child_box[0] = child
-            if pending_stop[0]:
-                stop()
-            try:
-                out, _ = child.communicate(timeout=timeout)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                stop()
+        child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        child_box[0] = child
+        if pending_stop[0]:
+            stop()
+        try:
+            out, _ = child.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            stop()
     finally:
+        if child is not None:
+            for stream in (child.stdout, child.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
         signal.signal(signal.SIGTERM, previous)
     require(child.returncode in CODES.values(), f"CLI error (exit {child.returncode}), check installation and driver")
     return normalize(ids, child.returncode, json.loads(out), config.get("display", []),

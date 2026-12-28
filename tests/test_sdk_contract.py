@@ -189,7 +189,60 @@ serve(start, request, snapshot)
         self.assertEqual(child.wait.call_args_list, [call(3), call(3)])
         self.assertIs(signal.getsignal(signal.SIGTERM), prev)
 
+    def test_double_timeout_does_not_call_unbounded_wait(self):
+        import signal
+        import time
+        from unittest.mock import MagicMock, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        wait_timeouts = []
+        stdout = MagicMock()
+        stderr = MagicMock()
+
+        class FakeChild:
+            __enter__ = subprocess.Popen.__enter__
+            __exit__ = subprocess.Popen.__exit__
+
+            def __init__(self):
+                self.stdin = None
+                self.stdout = stdout
+                self.stderr = stderr
+                self.returncode = None
+                self.terminated = 0
+                self.killed = 0
+
+            def communicate(self, timeout=None):
+                raise subprocess.TimeoutExpired("xiryu", timeout)
+
+            def terminate(self):
+                self.terminated += 1
+
+            def kill(self):
+                self.killed += 1
+
+            def wait(self, timeout=None):
+                wait_timeouts.append(timeout)
+                if timeout is None:
+                    raise AssertionError("unbounded wait() called")
+                raise subprocess.TimeoutExpired("xiryu", timeout)
+
+        child = FakeChild()
+        start = time.monotonic()
+        with patch("bridge.subprocess.Popen", return_value=child):
+            with self.assertRaises(TimeoutError):
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertEqual(child.terminated, 1)
+        self.assertEqual(child.killed, 1)
+        self.assertEqual(wait_timeouts, [3, 3])
+        stdout.close.assert_called_once()
+        stderr.close.assert_called_once()
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
     def test_sigterm_reentry_kills_and_reaps_child(self):
+        """POSIX signal/reaping test; runs on Linux/macOS CI."""
         import signal
         import time
 
@@ -248,13 +301,42 @@ serve(start, request, snapshot)
                 with self.assertRaises(ProcessLookupError):
                     os.kill(child_pid, 0)
             finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(3)
-                if child_pid is not None:
-                    try:
-                        os.kill(child_pid, 0)
-                    except ProcessLookupError:
-                        pass
-                    else:
-                        os.kill(child_pid, signal.SIGKILL)
+                try:
+                    if proc.poll() is None:
+                        try:
+                            proc.terminate()
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                proc.kill()
+                            except ProcessLookupError:
+                                pass
+                            try:
+                                proc.wait(timeout=3)
+                            except subprocess.TimeoutExpired:
+                                pass
+                finally:
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
+                    if child_pid is None and pid_file.exists():
+                        try:
+                            child_pid = int(pid_file.read_text().strip())
+                        except (OSError, ValueError):
+                            pass
+                    if child_pid is not None:
+                        try:
+                            os.kill(child_pid, 0)
+                        except ProcessLookupError:
+                            pass
+                        else:
+                            try:
+                                os.kill(child_pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
