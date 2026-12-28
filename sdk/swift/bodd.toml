@@ -1,0 +1,18 @@
+lang = "swift"
+
+[boundary]
+spec_paths = [
+    "bodd.toml",
+    "Package.swift",
+    "Sources/XiryuTesting/Xiryu.swift",
+    "Sources/XiryuTesting/XiryuSpec.swift",
+    "Tests/",
+]
+
+[volatile]
+impl_paths = [
+    "Sources/XiryuTesting/XiryuImpl.swift",
+]
+
+[gates]
+skip_codegraph = false
