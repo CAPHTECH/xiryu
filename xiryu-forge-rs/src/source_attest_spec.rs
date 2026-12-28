@@ -176,24 +176,28 @@
 //! - **`[Q8]` Safe output protection (`keep_inputs`) & stdin rules**:
 //!   - **ONLY literal `"-"`** means stdout for `--json-out`. `./-`, `./-/`, `-/`, trailing
 //!     slashes, symlinks, and hardlinks are regular filesystem paths and MUST be checked
-//!     against all input files (`spec`, `obs`, all `traces`, all `lcovs`, any host-resolved
-//!     `include`d files, **and** resolved `#: src:` source files referenced by the spec —
-//!     Codex #1 & Round 2 #1) before reading inputs, calling [`TraceRefinePort`], or writing any file.
+//!     against CLI inputs (`spec`, `obs`, all `traces`, all `lcovs`, and any host-resolved
+//!     `include`d files) before reading inputs, calling [`TraceRefinePort`], or writing any
+//!     file. Resolved local `#: src:` source files referenced by the spec (Codex #1 & Round 2
+//!     #1) are collected after attestation completes and checked before writing `--json-out`
+//!     (not before reading inputs).
 //!   - Specifically, `run_cli` MUST call [`AttestSink::check_output_path`] **twice** when
 //!     `args.json_out` is `Some(p)` with `p != "-"`: (1) upfront with CLI inputs before any
 //!     file read or `TraceRefinePort` call, and (2) again immediately before
 //!     [`AttestSink::write_json_file`] with CLI inputs plus **ALL** resolved local `#: src:`
-//!     file paths collected from the loaded spec's `SpecAnnotations::by_loc` (unconditionally —
-//!     regardless of verdict `ATTESTED` / `UNATTESTED_SOURCE_EXECUTION` / `REFINEMENT_VIOLATED`
-//!     / `INVALID_TRACE` or whether an action fired; skipping URLs, stripping `#anchor` and
-//!     optional `:LINE[:COL]` suffix without erroring on non-action annotation anchors, and
-//!     resolving relative paths against `base_dir`). Any collision returns `AttestError`
-//!     (exit `2`) with nothing written to `--json-out` and nothing printed to stdout.
+//!     file paths collected after attestation from the loaded spec's `SpecAnnotations::by_loc`
+//!     (unconditionally — regardless of verdict `ATTESTED` / `UNATTESTED_SOURCE_EXECUTION` /
+//!     `REFINEMENT_VIOLATED` / `INVALID_TRACE` or whether an action fired; skipping URLs,
+//!     stripping `#anchor` and optional `:LINE[:COL]` suffix without erroring on non-action
+//!     annotation anchors, and resolving relative paths against `base_dir`). Any collision
+//!     returns `AttestError` (exit `2`) with nothing written to `--json-out` and nothing
+//!     printed to stdout.
 //!   - Stdin targets (`-`, plus on non-Windows `/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0`,
 //!     `/proc/<digits>/fd/0`): `SPEC` and `OBS` MUST NOT be stdin targets; at most one of
 //!     `SPEC`, `OBS`, `TRACE...`, `--lcov...` may be a stdin target (exit `2`).
-//!     (When stdin is backed by a regular file on the host, the host adapter is responsible
-//!     for adding fd 0's `(dev, ino)` identity to the protected set.)
+//!     On Unix, when stdin is backed by a regular file, the host adapter adds fd 0's `(dev, ino)`
+//!     identity to the protected set (and fails closed if all fd-0 metadata paths fail to stat);
+//!     on Windows / non-Unix without `windows-sys`, protection uses canonical-path checks only.
 //!
 //! - **`[Q9]` Preservation of `xiryu-forge/source_attest.py`**:
 //!   `source_attest.py` stays untouched as the `PY_REF_ONLY` parity reference. Phase C wiring
