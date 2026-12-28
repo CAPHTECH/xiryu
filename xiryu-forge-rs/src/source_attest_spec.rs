@@ -167,23 +167,28 @@
 //!     `crate::meta_common::printable`.
 //!   - Note: `lcov.hits` is always
 //!     `"cumulative over all --lcov inputs (not per trace or per action)"`.
-//!   - Displayed `lcov.src_root` (Codex #6) normalizes redundant separators and `.` segments
-//!     matching Python `str(Path(src_root))` (e.g. `"./"` / `".///"` -> `"."`,
-//!     `"/a//b/./c/"` -> `"/a/b/c"`, `"a/b/"` -> `"a/b"`; preserves `..` and root `"/"`).
+//!   - Displayed `lcov.src_root` (Codex #6 & Round 2 #4) normalizes redundant separators
+//!     and `.` segments matching Python `str(Path(src_root))`:
+//!     `"./"` / `".///"` -> `"."`, `"/a//b/./c/"` -> `"/a/b/c"`, `"a/b/"` -> `"a/b"`,
+//!     leading POSIX double-slash `"//dir"` / `"//dir/"` / `"//"` preserved (`"//dir"`, `"//"`)
+//!     while 3+ leading slashes `"///dir"` / `"///"` collapse to `"/dir"` / `"/"`; preserves `..`.
 //!
 //! - **`[Q8]` Safe output protection (`keep_inputs`) & stdin rules**:
 //!   - **ONLY literal `"-"`** means stdout for `--json-out`. `./-`, `./-/`, `-/`, trailing
 //!     slashes, symlinks, and hardlinks are regular filesystem paths and MUST be checked
 //!     against all input files (`spec`, `obs`, all `traces`, all `lcovs`, any host-resolved
-//!     `include`d files, **and** resolved `#: src:` source files referenced by the run — Codex #1)
-//!     before reading inputs, calling [`TraceRefinePort`], or writing any file.
+//!     `include`d files, **and** resolved `#: src:` source files referenced by the spec —
+//!     Codex #1 & Round 2 #1) before reading inputs, calling [`TraceRefinePort`], or writing any file.
 //!   - Specifically, `run_cli` MUST call [`AttestSink::check_output_path`] **twice** when
 //!     `args.json_out` is `Some(p)` with `p != "-"`: (1) upfront with CLI inputs before any
 //!     file read or `TraceRefinePort` call, and (2) again immediately before
-//!     [`AttestSink::write_json_file`] with CLI inputs plus every resolved local source file
-//!     path referenced in `report.actions[].locations[]` (`kind != Url`, `file` resolved
-//!     against `base_dir` if relative). Any collision returns `AttestError` (exit `2`) with
-//!     nothing written to `--json-out` and nothing printed to stdout.
+//!     [`AttestSink::write_json_file`] with CLI inputs plus **ALL** resolved local `#: src:`
+//!     file paths collected from the loaded spec's `SpecAnnotations::by_loc` (unconditionally —
+//!     regardless of verdict `ATTESTED` / `UNATTESTED_SOURCE_EXECUTION` / `REFINEMENT_VIOLATED`
+//!     / `INVALID_TRACE` or whether an action fired; skipping URLs, stripping `#anchor` and
+//!     optional `:LINE[:COL]` suffix without erroring on non-action annotation anchors, and
+//!     resolving relative paths against `base_dir`). Any collision returns `AttestError`
+//!     (exit `2`) with nothing written to `--json-out` and nothing printed to stdout.
 //!   - Stdin targets (`-`, plus on non-Windows `/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0`,
 //!     `/proc/<digits>/fd/0`): `SPEC` and `OBS` MUST NOT be stdin targets; at most one of
 //!     `SPEC`, `OBS`, `TRACE...`, `--lcov...` may be a stdin target (exit `2`).
@@ -729,8 +734,10 @@ pub trait SourceAttestEngine {
     /// Postconditions:
     /// - Calls `sink.check_output_path` BEFORE reading files or invoking `refine_port`.
     /// - When `args.json_out` is `Some(p)` with `p != "-"`, calls `sink.check_output_path` again
-    ///   immediately before `sink.write_json_file` with CLI inputs plus every resolved local
-    ///   `#: src:` file path from `report.actions[].locations[]` (`kind != Url`).
+    ///   immediately before `sink.write_json_file` with CLI inputs plus **ALL** resolved local
+    ///   `#: src:` file paths from the spec's `SpecAnnotations::by_loc` regardless of verdict
+    ///   (`ATTESTED`, `UNATTESTED_SOURCE_EXECUTION`, `REFINEMENT_VIOLATED`, `INVALID_TRACE`) or
+    ///   whether actions fired.
     /// - Only literal `"-"` for `args.json_out` routes JSON to stdout.
     /// - Never writes `--json-out` or prints stdout on any `AttestError` (exit `2`).
     fn run_cli(

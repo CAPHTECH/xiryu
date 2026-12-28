@@ -1623,9 +1623,52 @@ fn run_cli_keep_inputs_and_literal_dash_stdout_only() {
         assert!(sink_src.written.borrow().is_empty(), "must not write {out}");
         assert!(sink_src.stdout.borrow().is_empty(), "must not emit stdout when refusing {out}");
     }
+
+    // Codex Round 2 #1: source-file overwrite protection MUST hold unconditionally, even on
+    // REFINEMENT_VIOLATED and INVALID_TRACE (where `report.actions` is `None`), and for unfired
+    // actions in the spec.
+    for (label, fail_report) in [
+        (
+            "REFINEMENT_VIOLATED",
+            make_refine_report(
+                TraceRefineStatus::RefinementViolated,
+                true,
+                vec![make_failing_trace("t.json", TraceRefineStatus::RefinementViolated, ReasonCode::GuardFalse, 1)],
+            ),
+        ),
+        (
+            "INVALID_TRACE",
+            make_refine_report(
+                TraceRefineStatus::InvalidTrace,
+                true,
+                vec![make_failing_trace("t.json", TraceRefineStatus::InvalidTrace, ReasonCode::MapNotTotal, 1)],
+            ),
+        ),
+    ] {
+        let sink_fail = FakeAttestSink::new("/w").with_fs_links(&fs_src);
+        let a_fail = CliArgs {
+            spec: s("order.xry"),
+            obs: s("obs.toml"),
+            traces: args(&["t.json"]),
+            lcovs: args(&["c.lcov"]),
+            src_root: Some(s("/w")),
+            path_maps: vec![],
+            jsonl: false,
+            check_init: true,
+            json_out: Some(s("svc.py")),
+            json_compact: false,
+        };
+        let err = e
+            .run_cli(&a_fail, &cov, &fs_src, &FakeRefinePort::new(fail_report, vec![]), &sink_fail)
+            .unwrap_err();
+        assert_eq!(err.exit_code(), 2, "expected exit 2 for --json-out svc.py on {label}");
+        assert!(sink_fail.check_calls.get() >= 2, "expected second check_output_path on {label}");
+        assert!(sink_fail.written.borrow().is_empty(), "must not write svc.py on {label}");
+        assert!(sink_fail.stdout.borrow().is_empty(), "must not print stdout when refusing svc.py on {label}");
+    }
 }
 
-// Oracle: Codex #6 & Python `str(Path(src_root))` normalization.
+// Oracle: Codex #6 & Round 2 #4 — Python `str(Path(src_root))` normalization incl. POSIX `//dir`.
 #[test]
 fn attest_normalizes_displayed_src_root() {
     let e = engine();
@@ -1636,6 +1679,12 @@ fn attest_normalizes_displayed_src_root() {
         (".///", "."),
         ("/w//./", "/w"),
         ("/w/sub/", "/w/sub"),
+        ("//dir", "//dir"),
+        ("//dir/", "//dir"),
+        ("///dir", "/dir"),
+        ("////dir", "/dir"),
+        ("//", "//"),
+        ("///", "/"),
     ] {
         let (r, p) = simple_explicit_refine();
         let mut req = simple_request(SIMPLE_SPEC, SIMPLE_LCOV);
