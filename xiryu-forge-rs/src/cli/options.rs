@@ -146,7 +146,8 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
     }
     let mut files: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
     let mut queue: Vec<(PathBuf, usize)> = files.iter().map(|p| (p.clone(), 0)).collect();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen_d0: HashSet<(PathBuf, PathBuf)> = HashSet::new();
+    let mut seen_nested: HashSet<PathBuf> = HashSet::new();
     let mut next = 0;
     while let Some((mut file, depth)) = queue.get(next).cloned() {
         if file.is_dir() {
@@ -155,22 +156,30 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
         }
         next += 1;
         if let Ok(canon) = file.canonicalize() {
-            if canon.is_file() && seen.insert(canon.clone()) {
-                // Match `xiryu_decl_ir::expr::resolve_includes`: depth 0 resolves relative to the
-                // raw top-level path's parent; nested includes resolve relative to canonical parent.
-                let mut children = if depth == 0 {
-                    let mut c = named_files(&file);
-                    if canon != file {
-                        c.extend(named_files(&canon));
-                    }
-                    c
-                } else {
-                    named_files(&canon)
-                };
-                for child in children.drain(..) {
-                    files.push(child.clone());
-                    queue.push((child, depth + 1));
+            if !canon.is_file() {
+                continue;
+            }
+            // Match `xiryu_decl_ir::expr::resolve_includes`: depth 0 resolves relative to the
+            // raw top-level path's parent (dedup by `(raw_parent, canon)` so distinct symlinks
+            // both protect their own siblings); nested includes use the canonical parent.
+            let children = if depth == 0 {
+                let raw_parent = std::path::absolute(&file)
+                    .ok()
+                    .and_then(|a| a.parent().map(Path::to_path_buf))
+                    .unwrap_or_else(|| file.parent().unwrap_or(Path::new("")).to_path_buf());
+                if !seen_d0.insert((raw_parent, canon.clone())) {
+                    continue;
                 }
+                named_files(&file)
+            } else {
+                if !seen_nested.insert(canon.clone()) {
+                    continue;
+                }
+                named_files(&canon)
+            };
+            for child in children {
+                files.push(child.clone());
+                queue.push((child, depth + 1));
             }
         }
     }

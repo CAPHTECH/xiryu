@@ -441,6 +441,29 @@ class SourceAttestNativeParityTest(unittest.TestCase):
                     self.assertEqual(res.stdout, "")
                     self.assertEqual((self.root / "real.lcov").read_bytes(), orig_lcov)
 
+        # Unconditional source-file overwrite protection even on REFINEMENT_VIOLATED (1) and INVALID_TRACE (5).
+        bad_refine_trace = self.root / "bad_refine.json"
+        bad_refine_trace.write_text(
+            json.dumps({"steps": [{"state": {"order_status": "DRAFT", "sod_ok": False}},
+                                  {"state": {"order_status": "PAID", "sod_ok": False}, "action": "submit"}]}),
+            encoding="utf-8",
+        )
+        bad_invalid_trace = self.root / "bad_invalid.json"
+        bad_invalid_trace.write_text(
+            json.dumps({"steps": [{"state": {"order_status": "UNKNOWN_STATE", "sod_ok": False}}]}),
+            encoding="utf-8",
+        )
+        for bad_tr in (bad_refine_trace, bad_invalid_trace):
+            with self.subTest(bad_trace=bad_tr.name):
+                res = subprocess.run(
+                    [str(NATIVE_BIN), "trace", "attest", "--src-root", ".", "order.xry", "obs.toml",
+                     str(bad_tr), "--lcov", "real.lcov", "--json-out", "app/orders.py"],
+                    cwd=str(self.root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
+                )
+                self.assertEqual(res.returncode, 2, f"{bad_tr.name}: stdout={res.stdout!r} stderr={res.stderr!r}")
+                self.assertEqual(res.stdout, "")
+                self.assertEqual((self.root / "app" / "orders.py").read_bytes(), orig_src)
+
 
 if __name__ == "__main__":
     unittest.main()

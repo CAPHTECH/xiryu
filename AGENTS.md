@@ -31,8 +31,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 
 The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `ambiguity`, `judgment`, `structure`, `conformance`, `distinguish`, `guard`, `test plan` / `triage` / `diagnose`, `test rank` (its source review is Python), `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate run only in the native `xiryu` (`xiryu-forge-rs/target/release/xiryu`);
-`xiryu-forge/delegate.py` hosts only what the native binary delegates (README cli-coverage table) plus the Python
-`PY_REF_ONLY` references (`guard`, `source_attest.py`, and serial `trace_refine.py`) kept for parity tests, and
+`xiryu-forge/delegate.py` hosts only what the native binary delegates (README cli-coverage table) plus `PY_REF_ONLY`
+(`{"guard", "trace attest"}`, kept for parity tests; `xiryu-forge/trace_refine.py` is retained separately as the Step 1 serial parity reference), and
 `tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu-forge/delegate.py no longer reaches. The verifying
 commands of `xiryu-forge/delegate.py` (`check` incl. `--json` and `--domain <Python DSFL>`,
 `domain check` / `verify` of a Python DSFL, Python reference `guard`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`,

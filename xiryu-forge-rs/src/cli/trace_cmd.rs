@@ -1624,33 +1624,42 @@ fn norm_input_for_check(raw: &str) -> String {
 }
 
 /// File identity `(dev, ino)` of fd 0 when stdin is redirected from a regular file.
+/// Fails closed (`Err`) on Unix if none of the fd-0 metadata paths can be inspected.
 #[cfg(unix)]
-fn stdin_file_id() -> Option<(u64, u64)> {
+fn stdin_file_id() -> Result<Option<(u64, u64)>, AttestError> {
     use std::os::unix::fs::MetadataExt;
+    let mut last_err = None;
     for p in ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"] {
-        if let Ok(m) = fs::metadata(p) {
-            if m.file_type().is_file() {
-                return Some((m.dev(), m.ino()));
+        match fs::metadata(p) {
+            Ok(m) => {
+                return Ok(m.file_type().is_file().then(|| (m.dev(), m.ino())));
             }
-            return None;
+            Err(e) => last_err = Some(e),
         }
     }
-    None
+    let detail = last_err
+        .map(|e| py_strerror(&e))
+        .unwrap_or_else(|| "unavailable".to_owned());
+    Err(AttestError::new(format!(
+        "cannot inspect stdin file identity for --json-out overwrite check: {detail}"
+    )))
 }
 
 #[cfg(not(unix))]
-fn stdin_file_id() -> Option<(u64, u64)> {
-    None
+fn stdin_file_id() -> Result<Option<(u64, u64)>, AttestError> {
+    Ok(None)
 }
 
 /// Expand `inputs` recursively over `include` / `extends` directives.
 /// Matches `xiryu_decl_ir::expr::resolve_includes`: depth 0 resolves relative to the raw
-/// top-level path's parent (and also canonical parent when top-level is a symlink); nested
-/// includes (`depth >= 1`) resolve relative to the canonicalized included file's parent.
+/// top-level path's parent (deduped by `(raw_parent, canon)` so distinct symlinks to the
+/// same spec both protect their own sibling includes); nested includes (`depth >= 1`)
+/// resolve relative to the canonicalized included file's parent.
 fn collect_recursive_inputs(initial: &[String]) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = initial.iter().map(PathBuf::from).collect();
     let mut queue: Vec<(PathBuf, usize)> = files.iter().map(|p| (p.clone(), 0)).collect();
-    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut seen_d0: std::collections::HashSet<(PathBuf, PathBuf)> = std::collections::HashSet::new();
+    let mut seen_nested: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let mut next = 0;
     while let Some((mut file, depth)) = queue.get(next).cloned() {
         if file.is_dir() {
@@ -1659,20 +1668,27 @@ fn collect_recursive_inputs(initial: &[String]) -> Vec<PathBuf> {
         }
         next += 1;
         if let Ok(canon) = fs::canonicalize(&file) {
-            if canon.is_file() && seen.insert(canon.clone()) {
-                let children = if depth == 0 {
-                    let mut c = super::options::named_files(&file);
-                    if canon != file {
-                        c.extend(super::options::named_files(&canon));
-                    }
-                    c
-                } else {
-                    super::options::named_files(&canon)
-                };
-                for child in children {
-                    files.push(child.clone());
-                    queue.push((child, depth + 1));
+            if !canon.is_file() {
+                continue;
+            }
+            let children = if depth == 0 {
+                let raw_parent = std::path::absolute(&file)
+                    .ok()
+                    .and_then(|a| a.parent().map(Path::to_path_buf))
+                    .unwrap_or_else(|| file.parent().unwrap_or(Path::new("")).to_path_buf());
+                if !seen_d0.insert((raw_parent, canon.clone())) {
+                    continue;
                 }
+                super::options::named_files(&file)
+            } else {
+                if !seen_nested.insert(canon.clone()) {
+                    continue;
+                }
+                super::options::named_files(&canon)
+            };
+            for child in children {
+                files.push(child.clone());
+                queue.push((child, depth + 1));
             }
         }
     }
@@ -1748,19 +1764,29 @@ impl AttestSink for HostAttestSink {
         let mut raw = self.inner.raw_inputs.borrow().clone();
         let mut protected = self.inner.protected.borrow().clone();
         let mut protected_ids = self.inner.protected_ids.borrow().clone();
+        let mut has_stdin_input = false;
         for s in inputs {
             if s.is_empty() {
                 continue;
             }
             if is_stdin_target(s) {
-                if let Some(id) = stdin_file_id() {
-                    protected_ids.insert(id);
-                }
+                has_stdin_input = true;
                 continue;
             }
             let ns = norm_input_for_check(s);
             if !raw.iter().any(|e| e == &ns) {
                 raw.push(ns);
+            }
+        }
+        let Some(out) = norm_json_ref else {
+            // No file output requested (`None` or literal `"-"` stdout): record raw inputs only
+            // without re-reading files or walking `include` / `extends` directives.
+            *self.inner.raw_inputs.borrow_mut() = raw;
+            return Ok(());
+        };
+        if has_stdin_input {
+            if let Some(id) = stdin_file_id()? {
+                protected_ids.insert(id);
             }
         }
         let expanded = collect_recursive_inputs(&raw);
@@ -1774,24 +1800,22 @@ impl AttestSink for HostAttestSink {
             }
         }
         let raw_refs: Vec<&str> = raw.iter().map(String::as_str).collect();
-        super::options::keep_inputs(&[("--json-out", norm_json_ref)], &raw_refs)
+        super::options::keep_inputs(&[("--json-out", Some(out))], &raw_refs)
             .map_err(AttestError::new)?;
-        if let Some(out) = norm_json_ref {
-            let out_path = Path::new(out);
-            let target = resolve_path_for_compare(out_path);
-            if protected.iter().any(|p| p == &target) {
+        let out_path = Path::new(out);
+        let target = resolve_path_for_compare(out_path);
+        if protected.iter().any(|p| p == &target) {
+            return Err(AttestError::new(format!(
+                "--json-out would overwrite the input {}",
+                printable(out)
+            )));
+        }
+        if let Some(id) = file_id(out_path) {
+            if protected_ids.contains(&id) {
                 return Err(AttestError::new(format!(
                     "--json-out would overwrite the input {}",
                     printable(out)
                 )));
-            }
-            if let Some(id) = file_id(out_path) {
-                if protected_ids.contains(&id) {
-                    return Err(AttestError::new(format!(
-                        "--json-out would overwrite the input {}",
-                        printable(out)
-                    )));
-                }
             }
         }
         *self.inner.raw_inputs.borrow_mut() = raw;
@@ -2488,6 +2512,31 @@ mod tests {
             let top_s = top.to_string_lossy().into_owned();
             let nested_s = nested_target.to_string_lossy().into_owned();
             assert!(sink.check_output_path(Some(&nested_s), &[&top_s]).is_err());
+
+            // Two symlinks in different dirs pointing to the same spec both protect their own sibling include.
+            let dir_a = base.join("sym_a");
+            let dir_b = base.join("sym_b");
+            let dir_real = base.join("sym_real");
+            fs::create_dir_all(&dir_a).unwrap();
+            fs::create_dir_all(&dir_b).unwrap();
+            fs::create_dir_all(&dir_real).unwrap();
+            let shared_spec = dir_real.join("shared.xry");
+            fs::write(&shared_spec, "include sib.xry\n").unwrap();
+            let sib_a = dir_a.join("sib.xry");
+            let sib_b = dir_b.join("sib.xry");
+            fs::write(&sib_a, "var a\n").unwrap();
+            fs::write(&sib_b, "var b\n").unwrap();
+            let link_a = dir_a.join("s.xry");
+            let link_b = dir_b.join("s.xry");
+            std::os::unix::fs::symlink(&shared_spec, &link_a).unwrap();
+            std::os::unix::fs::symlink(&shared_spec, &link_b).unwrap();
+            let link_a_s = link_a.to_string_lossy().into_owned();
+            let link_b_s = link_b.to_string_lossy().into_owned();
+            let sib_a_s = sib_a.to_string_lossy().into_owned();
+            let sib_b_s = sib_b.to_string_lossy().into_owned();
+            let s_two = HostAttestSink::new();
+            assert!(s_two.check_output_path(Some(&sib_b_s), &[&link_a_s, &link_b_s]).is_err());
+            assert!(s_two.check_output_path(Some(&sib_a_s), &[&link_a_s, &link_b_s]).is_err());
 
             // Second-pass source-file protection (direct, symlink, hardlink).
             let src = base.join("svc.py");
