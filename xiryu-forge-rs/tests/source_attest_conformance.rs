@@ -1674,7 +1674,8 @@ fn attest_normalizes_displayed_src_root() {
     let e = engine();
     let mut fs = simple_fs(SIMPLE_SRC);
     fs.add_file("/w/sub/svc.py", SIMPLE_SRC);
-    for (raw, expected) in [
+    #[cfg(not(windows))]
+    let cases = [
         ("./", "."),
         (".///", "."),
         ("/w//./", "/w"),
@@ -1685,7 +1686,17 @@ fn attest_normalizes_displayed_src_root() {
         ("////dir", "/dir"),
         ("//", "//"),
         ("///", "/"),
-    ] {
+    ];
+    #[cfg(windows)]
+    let cases = [
+        ("./", "."),
+        (".///", "."),
+        ("/w//./", "\\w"),
+        ("/w/sub/", "\\w\\sub"),
+        (r"C:\w\\.\", r"C:\w"),
+        (r"C:\w\sub\", r"C:\w\sub"),
+    ];
+    for (raw, expected) in cases {
         let (r, p) = simple_explicit_refine();
         let mut req = simple_request(SIMPLE_SPEC, SIMPLE_LCOV);
         req.src_root = Some(PathBuf::from(raw));
