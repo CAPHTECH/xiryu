@@ -61,7 +61,7 @@ the two Rust workspaces. Run the following commands from the repository root.
 | pytest | See quick start. A local dependency on `sdk/python` also provides `xiryu_testing`. | [Register a plan](python/test_payment.py) and [serve three callbacks](python/payment_driver.py). Use `-n0` with xdist. |
 | Vitest and Jest | `(cd sdk/typescript && npm ci && npm test)` | [Async driver](typescript/driver.mjs), [suite](typescript/payment.cjs), [Vitest](typescript/payment.vitest.test.mjs), [Jest](typescript/payment.jest.test.cjs). Run `npm run build` before using the suite separately. Keep each suite in one file. |
 | cargo test | `(cd sdk/rust && cargo test --locked)` | [Library](rust/xiryu-testing/src/lib.rs), [binary](rust/src/bin/payment.rs) and [integration test](rust/tests/payment.rs). The example's [build script](rust/build.rs) generates one native test per ID at compile time. The index prevents collisions after escaping. Keep the suite in one test binary. |
-| Swift Testing | `(cd sdk/swift && swift test)` | [Actor and driver](swift/Sources/PaymentDriver/Payment.swift) and [parameterized test](swift/Tests/PaymentTests/PaymentTests.swift). Use a local Swift package dependency. Run on a host with Foundation.Process, using SwiftPM debug builds. For Xcode, build the driver on the host and supply its executable path to Plan. |
+| Swift Testing | `(cd sdk/swift && swift build --product PaymentDriver && swift test)` | [Library](swift/Sources/XiryuTesting/Xiryu.swift), [actor and driver](swift/Sources/PaymentDriver/Payment.swift), [parameterized test](swift/Tests/PaymentTests/PaymentTests.swift), and [conformance/cancellation tests](swift/Tests/XiryuTestingTests/XiryuConformanceTests.swift). Build `PaymentDriver` before `swift test`; set `XIRYU_DRIVER` to override its path for Xcode or custom build directories. Run `swift test -v --filter XiryuTestingTests` to execute the isolated conformance and cancellation suite. Use a local Swift package dependency on a macOS/Linux host with `Foundation.Process`. |
 | Kotlin / JUnit 5 | `(cd sdk/kotlin && gradle test)` | [JVM driver](kotlin/src/test/kotlin/PaymentDriver.kt) and [dynamic tests](kotlin/src/test/kotlin/PaymentTest.kt). Run with JDK 21 and Gradle 8.14.3. The Gradle test task supplies the classpath and always reruns because the CLI and plan live outside the build. |
 | Go | `(cd sdk/go && go test -count=1 -v ./...)` | [Service](go/cmd/payment/main.go) and [subtests](go/payment_test.go). Keep one parent test. Disable Go's test result cache for external test inputs. |
 
@@ -106,6 +106,27 @@ for controlled environment actions or parallel drivers.
   Cross-process sharding, automatic retries, in-device execution, concurrent
   conformance and standalone binary-only installations are outside this contract.
 
+## Case identification, host boundary, and filtering
+
+- **Reporting filters across all six languages:** pytest (`-k`), Vitest (`-t`),
+  Jest (`-t`), cargo test, and Go (`-run`) support reporting filters while still
+  executing the entire plan once a case starts. Swift Testing and JUnit 5 run the
+  whole parameterized suite when filtering by case ID (see
+  [`selftest/README.md`](../selftest/README.md#real-sdk-runners)). For `sdk/swift`,
+  `swift test --filter PaymentTests` separates the payment suite from
+  `XiryuTestingTests`.
+- **Swift console vs. Xcode:** In SwiftPM console runs, `swift test -v` prints
+  each parameterized `id` argument alongside its outcome. In Xcode, the Test
+  Navigator and Test Report display the parameterized `id` arguments; build
+  `PaymentDriver` on the host first and pass its executable path via `XIRYU_DRIVER`
+  (or directly to `Plan`) when using Xcode or a custom build directory.
+- **Host macOS vs. iOS / simulator / device boundary:** `Foundation.Process` is
+  available on macOS (and Linux) hosts only. In-app execution on iOS simulators
+  or physical devices is outside this SDK contract.
+- **Swift runner lifecycle:** `ProcessBridgeRunner` uses `NSLock` (compatible
+  with `.macOS(.v13)`), escalates cancellation from `SIGTERM` to `SIGKILL` after
+  a 4-second grace period, and supports cooperative waiter cancellation.
+
 ## Check compatibility
 
 The normal repository suite includes [stdlib contract checks](../tests/test_sdk_contract.py).
@@ -131,5 +152,7 @@ Pass scenario names after the runner name to select a subset.
 
 Linux validation used Python 3.12/3.13, pytest 9, Node 26, Vitest 4, Jest 30, Rust 1.99,
 Go 1.27, Swift 6.2.1, JDK 21, Gradle 8.14.3, Kotlin 2.2.21 and JUnit 5.13.4.
-This matrix does not establish compatibility with other versions, macOS, Xcode,
-Windows, Android or iOS.
+macOS arm64 validation for the Swift Testing SDK is executed by
+[`.github/workflows/sdk-swift-macos.yml`](../.github/workflows/sdk-swift-macos.yml)
+(pending first run results). This matrix does not establish compatibility with
+other versions, Xcode, Windows, Android or iOS.

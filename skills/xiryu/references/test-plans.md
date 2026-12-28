@@ -303,6 +303,18 @@ insufficient coverage and incomplete execution are not successful conformance.
 Framework exit codes differ from the CLI's. Run `python3 sdk/verify.py pytest` after setup
 to check error paths too. It returns 0 when the expected positive and negative outcomes agree.
 
+- **Swift prerequisite and override:** Run `swift build --product PaymentDriver` in `sdk/swift`
+  before `swift test`. Set `XIRYU_DRIVER` to override the driver executable path when running from
+  Xcode or a custom build directory. Run `swift test -v --filter XiryuTestingTests` separately for
+  the conformance and cancellation suite.
+- **Swift case identification:** `swift test -v` shows parameterized `id` arguments on the console;
+  Xcode displays them in Test Navigator and Test Report.
+- **Host boundary:** The Swift SDK relies on `Foundation.Process` (macOS/Linux host only); in-app
+  execution on iOS simulators or physical devices is outside scope.
+- **Filtering across the six languages:** pytest, Vitest, Jest, cargo test, and Go support reporting
+  filters while still executing the whole plan once a case starts. Swift Testing and JUnit 5 run the
+  whole parameterized suite when filtering by case ID (see `selftest/README.md`).
+
 ## Self-tests and mutation checks
 
 Use these commands in a checkout after building the release kernels and Forge with
