@@ -389,6 +389,8 @@ class ContractGateTest(unittest.TestCase):
                 str(manifest),
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            # P1: unsandboxed external stdio plugin warnings are forwarded to stderr while stdout stays clean JSON.
+            self.assertIn("[xiryu] WARNING: unsandboxed external stdio plugin execution", res.stderr)
             doc = json.loads(res.stdout)
             self.assertEqual(doc["result"], "PASS")
             by_name = {c["name"]: c for c in doc["contracts"]}
@@ -400,6 +402,7 @@ class ContractGateTest(unittest.TestCase):
             self.assertTrue(by_name["sql_safe"]["evidence"]["kernel_certified"])
             sql_checks = {c["check"]: c for c in by_name["sql_safe"]["checks"]}
             self.assertEqual(sql_checks["diff"]["status"], "MATCH")
+            self.assertIn("correlated-misreading", sql_checks["diff"]["unmodeled"])
 
             # Tier 1 plugin records frontend_plugin and non-native evidence.
             self.assertIn("tier1.toml", by_name["vspec_t1"]["frontend_plugin"])
@@ -413,12 +416,30 @@ class ContractGateTest(unittest.TestCase):
             self.assertTrue(by_name["vspec_t2"]["evidence"]["kernel_certified"])
             t2_checks = {c["check"]: c for c in by_name["vspec_t2"]["checks"]}
             self.assertEqual(t2_checks["diff"]["status"], "MATCH")
+            self.assertIn("correlated-misreading", t2_checks["diff"]["unmodeled"])
+            self.assertIn("correlated-misreading", doc["unmodeled"])
 
             ev = json.loads(ev_out.read_text(encoding="utf-8"))
             ev_by_name = {r["contract"]: r for r in ev["records"]}
             self.assertNotIn("frontend_plugin", ev_by_name["sql_safe"])
             self.assertIn("tier1.toml", ev_by_name["vspec_t1"]["frontend_plugin"])
             self.assertIn("tier2.toml", ev_by_name["vspec_t2"]["frontend_plugin"])
+
+            # P2: switching vspec_t1 from tier1.toml to existing tier2.toml without editing either
+            # file must disclose the selection change in diff unmodeled.
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8").replace(
+                    'frontend_plugin = "plugin/tier1.toml"',
+                    'frontend_plugin = "plugin/tier2.toml"',
+                ),
+                encoding="utf-8",
+            )
+            switched = run_xiryu("contract", "check", "--base-ref", "main", "--json", str(manifest))
+            self.assertEqual(switched.returncode, 0, msg=switched.stdout + switched.stderr)
+            sw_doc = json.loads(switched.stdout)
+            sw_by_name = {c["name"]: c for c in sw_doc["contracts"]}
+            sw_t1_diff = {c["check"]: c for c in sw_by_name["vspec_t1"]["checks"]}["diff"]
+            self.assertIn("frontend_plugin selection changed since main", sw_t1_diff["unmodeled"])
 
     def test_contract_action_script_outputs_and_summary(self):
         with tempfile.TemporaryDirectory() as td:

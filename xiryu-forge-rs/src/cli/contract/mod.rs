@@ -3,7 +3,7 @@
 //! is given), and runtime log verification (`trace check --map`) from `xiryu-contract.toml`
 //! (`xiryu-contract/v1`), preserving every check's `Assurance`, `Scope`, and `unmodeled`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -189,11 +189,24 @@ fn run_subcommand(exe: &Path, args: &[String]) -> Result<(u8, String, String), C
     let code = out.status.code().unwrap_or(2).clamp(0, 255) as u8;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    for line in stderr.lines() {
+        if line.trim_start().starts_with("[xiryu] WARNING:") {
+            eprintln!("{}", one_line(line));
+        }
+    }
     Ok((code, stdout, stderr))
 }
 
 fn first_nonempty_line(s: &str) -> Option<String> {
     s.lines().map(str::trim).find(|l| !l.is_empty()).map(one_line)
+}
+
+fn first_error_line(s: &str) -> Option<String> {
+    s.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("[xiryu] WARNING:"))
+        .map(one_line)
+        .or_else(|| first_nonempty_line(s))
 }
 
 fn extract_scope_line(text: &str) -> Option<(String, String)> {
@@ -358,7 +371,7 @@ fn run_spec_check(exe: &Path, c: &ContractEntry) -> Result<(CheckResult, Option<
     let (code, stdout, stderr) = run_subcommand(exe, &args)?;
     let parsed = parse_single_json(&stdout);
     let Some(doc) = parsed else {
-        let detail = first_nonempty_line(&stderr)
+        let detail = first_error_line(&stderr)
             .or_else(|| first_nonempty_line(&stdout))
             .unwrap_or_else(|| format!("xiryu check exited {code} without JSON output"));
         return Ok((
@@ -446,7 +459,7 @@ fn run_capability_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, Cl
     args.push(c.spec.to_string_lossy().into_owned());
     let (code, stdout, stderr) = run_subcommand(exe, &args)?;
     let Some(doc) = parse_single_json(&stdout) else {
-        let detail = first_nonempty_line(&stderr)
+        let detail = first_error_line(&stderr)
             .or_else(|| first_nonempty_line(&stdout))
             .unwrap_or_else(|| format!("xiryu capability exited {code} without JSON output"));
         return Ok(CheckResult {
@@ -466,13 +479,18 @@ fn run_capability_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, Cl
     let scope = json_str(&doc, "scope")
         .unwrap_or_else(|| "model-level finite executions and reachable states".into());
     let detail = json_str(&doc, "detail").unwrap_or_else(|| status.clone());
+    let base_unmodeled = "sequence existence does not guarantee completion regardless of environment; deployed code outside model is unchecked";
+    let unmodeled = match json_str(&doc, "unmodeled").filter(|s| !s.is_empty()) {
+        Some(child) => format!("{child}; {base_unmodeled}"),
+        None => base_unmodeled.to_owned(),
+    };
     Ok(CheckResult {
         kind: "capability".into(),
         status,
         exit_code: code,
         assurance,
         scope,
-        unmodeled: "sequence existence does not guarantee completion regardless of environment; deployed code outside model is unchecked".into(),
+        unmodeled,
         detail: one_line(&detail),
         code_refs: c.code_refs.clone(),
         report: Some(doc),
@@ -503,7 +521,7 @@ fn run_structure_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, Cli
     let detail = if code == 0 {
         format!("structure {status}")
     } else {
-        first_nonempty_line(&stderr)
+        first_error_line(&stderr)
             .or_else(|| {
                 stdout
                     .lines()
@@ -534,6 +552,7 @@ fn run_diff_check(
     c: &ContractEntry,
     base_ref: &str,
     toplevel: &Path,
+    baseline_selections: Option<&BTreeMap<String, (Option<String>, Option<String>)>>,
     tmp: &TempDirGuard,
 ) -> Result<CheckResult, CliErr> {
     let rel = repo_rel_path(toplevel, &c.spec).ok_or_else(|| {
@@ -632,7 +651,7 @@ fn run_diff_check(
 
     let (code, stdout, stderr) = run_subcommand(exe, &args)?;
     let Some(doc) = parse_single_json(&stdout) else {
-        let detail = first_nonempty_line(&stderr)
+        let detail = first_error_line(&stderr)
             .or_else(|| first_nonempty_line(&stdout))
             .unwrap_or_else(|| format!("xiryu diff exited {code} without JSON output"));
         return Ok(CheckResult {
@@ -651,16 +670,49 @@ fn run_diff_check(
     let assurance = json_str(&doc, "evidence");
     let scope = json_str(&doc, "scope")
         .unwrap_or_else(|| format!("finite history diff against {base_ref}"));
-    let mut unmodeled = "post-allowance continuations, declaration changes (properties/fairness/assumptions), and deployed code outside the model".to_owned();
+    let base_unmodeled = "post-allowance continuations, declaration changes (properties/fairness/assumptions), and deployed code outside the model";
+    let mut unmodeled = match json_str(&doc, "unmodeled").filter(|s| !s.is_empty()) {
+        Some(child) => format!("{child}; {base_unmodeled}"),
+        None => base_unmodeled.to_owned(),
+    };
+    let mut notices = Vec::new();
+    match baseline_selections.and_then(|m| m.get(&c.name)) {
+        Some((old_dom, old_fp)) => {
+            if *old_fp != c.raw_frontend_plugin {
+                notices.push(format!(
+                    "frontend_plugin selection changed since {base_ref} (compared both specs under current frontend only)"
+                ));
+            }
+            if *old_dom != c.raw_domain {
+                notices.push(format!(
+                    "domain selection changed since {base_ref} (compared both specs under current domain only)"
+                ));
+            }
+        }
+        None => {
+            notices.push(format!(
+                "baseline manifest at {base_ref} did not define contract {} (historical domain/frontend selection not checked)",
+                c.name
+            ));
+        }
+    }
     if domain_changed {
-        unmodeled = format!(
-            "domain schema file changed since {base_ref} (compared under current domain only; run `xiryu diff --old-domain ... --new-domain ...`); {unmodeled}"
-        );
+        notices.push(format!(
+            "domain schema file changed since {base_ref} (compared under current domain only; run `xiryu diff --old-domain ... --new-domain ...`)"
+        ));
     }
     if plugin_changed {
-        unmodeled = format!(
-            "frontend_plugin manifest changed since {base_ref} (compared under current plugin manifest only); {unmodeled}"
-        );
+        notices.push(format!(
+            "frontend_plugin manifest changed since {base_ref} (compared under current plugin manifest only)"
+        ));
+    }
+    if c.frontend_plugin.is_some() {
+        notices.push(format!(
+            "external frontend_plugin executable/script changes since {base_ref} are not re-executed at {base_ref}"
+        ));
+    }
+    if !notices.is_empty() {
+        unmodeled = format!("{}; {unmodeled}", notices.join("; "));
     }
     let detail = json_str(&doc, "detail").unwrap_or_else(|| status.clone());
     let code_refs = merge_code_refs(&c.code_refs, Some(&doc));
@@ -725,7 +777,7 @@ fn run_judgment_check(
     args.push(c.spec.to_string_lossy().into_owned());
     let (code, stdout, stderr) = run_subcommand(exe, &args)?;
     let Some(doc) = parse_single_json(&stdout) else {
-        let detail = first_nonempty_line(&stderr)
+        let detail = first_error_line(&stderr)
             .or_else(|| first_nonempty_line(&stdout))
             .unwrap_or_else(|| format!("xiryu judgment exited {code} without JSON output"));
         return Ok(CheckResult {
@@ -795,7 +847,7 @@ fn run_trace_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, CliErr>
     args.push(tc.log.to_string_lossy().into_owned());
     let (code, stdout, stderr) = run_subcommand(exe, &args)?;
     let Some(doc) = parse_single_json(&stdout) else {
-        let detail = first_nonempty_line(&stderr)
+        let detail = first_error_line(&stderr)
             .or_else(|| first_nonempty_line(&stdout))
             .unwrap_or_else(|| format!("xiryu trace check exited {code} without JSON output"));
         return Ok(CheckResult {
@@ -1180,6 +1232,14 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
         Err(e) => return e.print_and_exit(),
     };
 
+    let baseline_selections = if let (Some(bref), Some(top)) = (parsed.base_ref.as_deref(), toplevel.as_deref()) {
+        repo_rel_path(top, &manifest.path)
+            .and_then(|mrel| git_show_optional(top, bref, &mrel).ok().flatten())
+            .and_then(|raw| manifest::parse_baseline_selections(&raw))
+    } else {
+        None
+    };
+
     let mut runs = Vec::with_capacity(manifest.contracts.len());
     let mut overall_code = 0u8;
     for c in &manifest.contracts {
@@ -1204,7 +1264,7 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
             }
         }
         if let (Some(bref), Some(top)) = (parsed.base_ref.as_deref(), toplevel.as_deref()) {
-            match run_diff_check(&exe, c, bref, top, &tmp) {
+            match run_diff_check(&exe, c, bref, top, baseline_selections.as_ref(), &tmp) {
                 Ok(r) => {
                     let s: BTreeSet<String> = merged_refs.into_iter().chain(r.code_refs.iter().cloned()).collect();
                     merged_refs = s.into_iter().collect();
