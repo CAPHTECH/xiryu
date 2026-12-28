@@ -29,7 +29,7 @@ use xiryu_forge_rs::trace_refine_spec::{
     StepInternal, StepRecord, TraceInput, TraceRefineReport, TraceRefineStatus, TraceResult,
     REJECTED_LABEL, STUTTER_LABEL, TRANS_LABEL,
 };
-use xiryu_forge_rs::xry_parser::parse_xry_spec;
+use xiryu_forge_rs::xry_parser::{parse_xry_resolved, XryLine};
 
 fn engine() -> DefaultSourceAttestEngine {
     DefaultSourceAttestEngine
@@ -368,10 +368,19 @@ impl TraceRefinePort for FakeRefinePort {
         &self,
         spec_text: &str,
         _base_dir: Option<&Path>,
-        _source_name: Option<&str>,
+        source_name: Option<&str>,
     ) -> Result<LoadedSpec, AttestError> {
         self.events.borrow_mut().push(s("load_spec"));
-        let spec = parse_xry_spec(spec_text).map_err(AttestError::new)?;
+        let xry_lines: Vec<XryLine<'_>> = spec_text
+            .split('\n')
+            .enumerate()
+            .map(|(i, raw)| XryLine {
+                text: raw.strip_suffix('\r').unwrap_or(raw),
+                file: source_name,
+                line_no: i + 1,
+            })
+            .collect();
+        let spec = parse_xry_resolved(&xry_lines).map_err(AttestError::new)?;
         let names = Names::xry(&spec);
         Ok(LoadedSpec {
             spec,
@@ -1653,9 +1662,9 @@ fn json_key_order_and_text_report_parity() {
     let tv = e.format_text_report(&rep_v);
     assert!(tv.starts_with("[trace] Result: REFINEMENT_VIOLATED\n"));
     assert!(tv.contains("source execution not judged"));
-    // Untrusted newline in trace name MUST be escaped by py_text::printable (no forged line).
+    // Untrusted newline in trace name MUST be escaped by meta_common::printable / domain_tv.printable (no forged line).
     assert!(!tv.contains("\nfake:"));
-    assert!(tv.contains("t\\nfake"));
+    assert!(tv.contains("t\\u{a}fake"));
 }
 
 // Oracle: [Q6] MAX_LISTED_STEPS caps `ActionReport::at` at 5 entries even when action fires > 5 times.

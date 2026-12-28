@@ -155,7 +155,7 @@
 //!   - `--json-out -` (without `--json`): prints 2-space indented JSON + `"\n"` to stdout.
 //!   - Otherwise: writes indented JSON to `--json-out PATH` (if given) and prints
 //!     `format_text_report(report)` to stdout, escaping untrusted strings via
-//!     `crate::py_text::printable`.
+//!     `crate::meta_common::printable`.
 //!   - Note: `lcov.hits` is always
 //!     `"cumulative over all --lcov inputs (not per trace or per action)"`.
 //!
