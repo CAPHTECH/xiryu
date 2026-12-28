@@ -1451,7 +1451,17 @@ pub fn validate_macro_args(
                 }
             }
             "expr" => {
-                parse_expr_fn(arg, mname)?;
+                if let Err(mut e) = parse_expr_fn(arg, mname) {
+                    if e.decl.message.contains("requires `== <value>` or `!= <value>`")
+                        && !e.decl.message.contains("type = \"enum\"")
+                    {
+                        e.decl.message.push_str(&format!(
+                            " (hint: macro `{mname}` parameter `{}` has type = \"expr\", which expects a boolean expression; to pass an enum variable, use type = \"enum\")",
+                            p.name
+                        ));
+                    }
+                    return Err(e);
+                }
                 subs.insert(p.name.clone(), format!("({arg})"));
             }
             other => return Err(ExprErr::spec(format!("unknown macro param type {other:?}"), ln, file)),
@@ -1835,6 +1845,18 @@ impl<'a, 'b> ParserState<'a, 'b> {
 
     fn err(&self, msg: impl Into<String>) -> ExprErr {
         ExprErr::spec(msg, self.ln, self.file)
+    }
+
+    fn enum_cmp_err(&self, disp: &str, next_kind: Option<TokKind>) -> ExprErr {
+        let base = format!("`{disp}` requires `== <value>` or `!= <value>`");
+        let msg = if matches!(next_kind, Some(TokKind::RParen)) {
+            format!(
+                "{base} (hint: enum variables cannot be parenthesized on their own; in [exprs.*] / [properties.*] macros, use type = \"enum\" instead of type = \"expr\")"
+            )
+        } else {
+            base
+        };
+        self.err(msg)
     }
 
     fn alloc_fresh_bv(&mut self, prefix: &str) -> String {
@@ -4155,10 +4177,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     let pc_name = seq.pc_domain_name();
                     let evals = seq.pc_enum_values();
                     let Some(op_tok) = self.peek(0).cloned() else {
-                        return Err(self.err(format!("`{pc_name}` requires `== <value>` or `!= <value>`")));
+                        return Err(self.enum_cmp_err(&pc_name, None));
                     };
                     if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
-                        return Err(self.err(format!("`{pc_name}` requires `== <value>` or `!= <value>`")));
+                        return Err(self.enum_cmp_err(&pc_name, Some(op_tok.kind)));
                     }
                     self.pop();
                     let pos = op_tok.text == "==";
@@ -4206,16 +4228,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 }
                 TargetRef::SymEnum(lookup, evals) => {
                     let Some(op_tok) = self.peek(0).cloned() else {
-                        return Err(self.err(format!(
-                            "`{}` requires `== <value>` or `!= <value>`",
-                            lookup.display
-                        )));
+                        return Err(self.enum_cmp_err(&lookup.display, None));
                     };
                     if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
-                        return Err(self.err(format!(
-                            "`{}` requires `== <value>` or `!= <value>`",
-                            lookup.display
-                        )));
+                        return Err(self.enum_cmp_err(&lookup.display, Some(op_tok.kind)));
                     }
                     self.pop();
                     let pos = op_tok.text == "==";
@@ -4375,10 +4391,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         }
                         VarKind::State | VarKind::Enum => {
                             let Some(op_tok) = self.peek(0).cloned() else {
-                                return Err(self.err(format!("`{vdisp}` requires `== <value>` or `!= <value>`")));
+                                return Err(self.enum_cmp_err(vdisp, None));
                             };
                             if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
-                                return Err(self.err(format!("`{vdisp}` requires `== <value>` or `!= <value>`")));
+                                return Err(self.enum_cmp_err(vdisp, Some(op_tok.kind)));
                             }
                             self.pop();
                             let pos = op_tok.text == "==";

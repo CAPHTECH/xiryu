@@ -2,13 +2,16 @@
 import contextlib
 import io
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, REPO, cadical_path, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
+from helpers import CLI, KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
+from native_cli import native_xiryu
 
 SPEC = "examples/poc_approval/approval.xry"
 
@@ -17,6 +20,17 @@ def env_without_cadical(empty_dir: str) -> dict:
     env = os.environ.copy()
     env.pop("XIRYU_CADICAL", None)
     env["PATH"] = empty_dir
+    # Isolate XIRYU_KERNEL so runner._sibling_cadical() does not pick up a prebuilt
+    # cadical placed next to xiryu-kernel by `install.sh --prebuilt`.
+    empty_path = Path(empty_dir)
+    if KERNEL_BIN.is_file():
+        isolated_kernel = empty_path / KERNEL_BIN.name
+        if not isolated_kernel.exists():
+            shutil.copy2(KERNEL_BIN, isolated_kernel)
+        env["XIRYU_KERNEL"] = str(isolated_kernel)
+    else:
+        exe = ".exe" if os.name == "nt" else ""
+        env["XIRYU_KERNEL"] = str(empty_path / f"xiryu-kernel{exe}")
     return env
 
 
@@ -39,10 +53,25 @@ class MissingCadicalTest(unittest.TestCase):
         self.assertIn("not found on PATH", proc.stderr)
 
     def test_meta_without_cadical(self):
-        # `meta` is native only (Issue #137 P2b).
+        # `meta` is native only (Issue #137 P2b). Copy xiryu into an empty temp dir so
+        # find_cadical() does not pick up a sibling cadical from `install.sh --prebuilt`.
         with tempfile.TemporaryDirectory() as empty:
-            proc = run_xiryu("meta", SPEC, env=env_without_cadical(empty))
+            src_bin = native_xiryu()
+            isolated_xiryu = Path(empty) / src_bin.name
+            shutil.copy2(src_bin, isolated_xiryu)
+            env = env_without_cadical(empty)
+            env["XIRYU_HOME"] = str(REPO)
+            proc = subprocess.run(
+                [str(isolated_xiryu), "meta", SPEC],
+                cwd=REPO,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=120,
+            )
         self.assert_clean_error(proc)
+        self.assertIn("not found on PATH", proc.stderr)
 
     def test_invalid_xiryu_cadical_overrides_path(self):
         env = os.environ.copy()
