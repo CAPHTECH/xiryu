@@ -1292,14 +1292,23 @@ fn deferred_cert_writes_prevent_partial_writes_on_reject_or_strict_obs() {
     assert_eq!(r1.status, TraceRefineStatus::Rejected);
     assert_eq!(r1.exit_code, 4);
     assert!(sink1.certs_written.borrow().is_empty());
+    // Codex #144 Major #4: suppressed writes must NOT advertise dangling cnf/drat paths.
+    let c0 = r1.traces[0].certificate.as_ref().expect("trace0 certificate info required");
+    assert_eq!(c0.status, CertificateStatus::KernelAccepted);
+    assert_eq!(c0.cnf, None);
+    assert_eq!(c0.drat, None);
 
-    // 2. Rejected then Accepted -> exit 4, 0 certs written.
+    // 2. Rejected then Accepted -> exit 4, 0 certs written, no dangling paths.
     let sink2 = FakeSink::default();
     let seq2 = SeqCertifier { outcomes: RefCell::new([bad_cert(), ok_cert()].into()) };
     let r2 = engine.run(&req1, &XryLoader::ok(), &seq2, &sink2).expect("must return REJECTED report");
     assert_eq!(r2.status, TraceRefineStatus::Rejected);
     assert_eq!(r2.exit_code, 4);
     assert!(sink2.certs_written.borrow().is_empty());
+    let c1 = r2.traces[1].certificate.as_ref().expect("trace1 certificate info required");
+    assert_eq!(c1.status, CertificateStatus::KernelAccepted);
+    assert_eq!(c1.cnf, None);
+    assert_eq!(c1.drat, None);
 
     // 3. Dynamic `--strict-obs` failure (EXCESSIVE_IGNORE: ignored > read) -> exit 2, 0 certs written.
     let ign_obs = format!(
@@ -1468,5 +1477,98 @@ forbid s2
     assert_eq!(
         r.traces[0].property_warnings[0].detail,
         "1 of 2 explanations satisfy a forbid"
+    );
+}
+
+/// Oracle: Codex #144 Major #4 — in an accepted + invalid multi-trace run, `certificate.cnf` /
+/// `certificate.drat` MUST match actual publication (non-`None` iff written to `sink`).
+#[test]
+fn mixed_accepted_and_invalid_keeps_cert_paths_honest() {
+    let engine = DefaultTraceRefineEngine;
+    let mut req = base_req(
+        SIMPLE_SPEC,
+        SIMPLE_OBS,
+        r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#,
+    );
+    req.traces.push(TraceInput {
+        name: "bad.json".to_owned(),
+        text: r#"{"steps":[{"state":{"state":"unknown"}}]}"#.to_owned(),
+    });
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let sink = FakeSink::default();
+
+    let r = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &sink)
+        .expect("accepted + invalid run must return INVALID_TRACE report");
+    assert_eq!(r.status, TraceRefineStatus::InvalidTrace);
+    assert_eq!(r.exit_code, 5);
+    let cert = r.traces[0].certificate.as_ref().expect("trace0 cert metadata required");
+    assert_eq!(cert.status, CertificateStatus::KernelAccepted);
+    let written = sink.certs_written.borrow();
+    if written.is_empty() {
+        assert_eq!(cert.cnf, None);
+        assert_eq!(cert.drat, None);
+    } else {
+        assert_eq!(written.len(), 1);
+        assert!(cert.cnf.is_some());
+        assert!(cert.drat.is_some());
+    }
+}
+
+/// Oracle: Codex #144 Major #5, `trace_refine.py:1696-1701, 1752-1755` — step-0 constraints
+/// (no `action`, no `outcome` other than `"applied"`) MUST be validated on EVERY partition before
+/// checking traces, returning exit `2` (`ERROR`), NOT `INVALID_TRACE` (exit `5`).
+#[test]
+fn partition_step_0_constraints_fail_with_exit_2() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 2
+var x
+init not x
+action flip: not x => next.x
+forbid false
+";
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\npartition_by = \"$.id\"\n[map]\nx = \"$.x\"\n");
+
+    let err_outcome = r#"{"steps":[{"state":{"id":1,"x":false}},{"state":{"id":2,"x":false},"outcome":"error"}]}"#;
+    let err = engine
+        .run(&base_req(spec, &obs, err_outcome), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("step 0 outcome=error on later partition must fail with exit 2");
+    assert_eq!(err.exit_code(), 2);
+
+    let err_action = r#"{"steps":[{"state":{"id":1,"x":false}},{"state":{"id":2,"x":false},"action":"flip"}]}"#;
+    let err = engine
+        .run(&base_req(spec, &obs, err_action), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("step 0 named action on later partition must fail with exit 2");
+    assert_eq!(err.exit_code(), 2);
+}
+
+/// Oracle: Codex #144 Minor #6, `trace_refine.py:2231-2238` — multi-forbid `PROPERTY_VIOLATED`
+/// `diagnostic.item` picks the lexicographically smallest (`BTreeSet`-sorted) rendered forbid text,
+/// NOT the first declared match (`"x and h"` < `"x and not h"`).
+#[test]
+fn multi_forbid_property_violated_item_uses_sorted_order() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 2
+var x
+var h
+init x
+forbid x and not h
+forbid x and h
+";
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\nhidden = [\"h\"]\n[map]\nx = \"$.x\"\n");
+    let mut req = base_req(spec, &obs, r#"{"steps":[{"state":{"x":true}}]}"#);
+    req.check_properties = true;
+    let r = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("all explanations hit a forbid -> PROPERTY_VIOLATED");
+    assert_eq!(r.status, TraceRefineStatus::PropertyViolated);
+    assert_eq!(r.exit_code, 1);
+    assert_eq!(
+        r.traces[0].diagnostic.as_ref().and_then(|d| d.item.as_deref()),
+        Some("x and h")
     );
 }

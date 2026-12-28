@@ -62,15 +62,16 @@
 //!     [`TraceRefineStatus::PropertyViolated`] (`"PROPERTY_VIOLATED"`)
 //!   - `2` `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` (usage, malformed `obs.toml`,
 //!     `--strict-obs` warning, `keep_inputs` / cert-collision refusal, stdin violation,
+//!     malformed JSON/JSONL, unknown top-level/record keys, missing/empty `steps`,
+//!     non-`"applied"` outcome or named action at step 0 of any trace or partition,
 //!     undefined/non-scalar/mixed `partition_by` keys, `action` ref in step formula,
 //!     hidden/pair/work limit exceeded, encoder/checker disagreement, CaDiCaL/IO/internal error)
 //!   - `3` [`TraceRefineStatus::CoverageInsufficient`] (`"COVERAGE_INSUFFICIENT"`) when
 //!     `--require-action-coverage` is set and `actions_uncovered` is non-empty
 //!   - `4` [`TraceRefineStatus::Rejected`] (`"REJECTED"`) when `xiryu-kernel` rejects a DRAT proof
 //!     for a failing-prefix UNSAT obligation
-//!   - `5` [`TraceRefineStatus::InvalidTrace`] (`"INVALID_TRACE"`) for malformed JSON/JSONL,
-//!     unknown top-level key, missing/empty `steps`, non-`"applied"` outcome at step 0,
-//!     `MAP_NOT_TOTAL`, or `UNMAPPED_FIELD`
+//!   - `5` [`TraceRefineStatus::InvalidTrace`] (`"INVALID_TRACE"`) for projection failures
+//!     (`MAP_NOT_TOTAL` or `UNMAPPED_FIELD`)
 //!
 //!   Precedence across all traces in one invocation:
 //!   `INVALID_TRACE` (5) > `REJECTED` (4) > `REFINEMENT_VIOLATED` (1) > `PROPERTY_VIOLATED` (1)
@@ -91,20 +92,29 @@
 //!       (`spec.transitions` applies ONLY to non-stutter alternatives, never to `same`).
 //!     - `action == None` without actions: `same or (not same and *spec.transitions)`.
 //!     - When `!stutter_ok` (rank did not strictly decrease): additionally assert `not same`.
-//!   - **Certificate stem numbering & deferred atomic publication**:
+//!   - **Certificate stem numbering, deferred batch publication & path honesty**:
 //!     - Certificate stem index uses the **flattened report trace index** (`results.len()` before
 //!       each partition), NOT the input-file index `ti`, so two failing partitions of one file
 //!       produce `trace0.{cnf,drat}` and `trace1.{cnf,drat}`.
-//!     - The engine MUST defer ALL [`ReportSink::write_certificate`] calls until every trace /
-//!       partition certificate has been checked, dynamic `--strict-obs` audit (incl.
-//!       `EXCESSIVE_IGNORE`) has passed, and reachability self-check has passed. If ANY trace
-//!       returns [`KernelCertResult::Rejected`] (exit 4) or any error (exit 2), **zero**
-//!       certificate files may be written.
+//!     - The engine MUST defer ALL certificate writes until every trace / partition certificate
+//!       has been checked, dynamic `--strict-obs` audit (incl. `EXCESSIVE_IGNORE`) has passed, and
+//!       reachability self-check has passed. When all checks pass with zero kernel rejections,
+//!       publish the entire batch via [`ReportSink::write_certificates`].
+//!     - If ANY trace returns [`KernelCertResult::Rejected`] (exit 4) or any error (exit 2),
+//!       **zero** certificate files may be written.
+//!     - **Path honesty (`CertificateInfo`)**: initialize `cnf` and `drat` to `None` on every
+//!       accepted certificate record and populate them **only** after
+//!       [`ReportSink::write_certificates`] returns `Ok(paths)`. When publication is suppressed
+//!       (e.g. another trace returned `Rejected`), `status` remains
+//!       [`CertificateStatus::KernelAccepted`], `cnf` and `drat` MUST remain `None` (never
+//!       dangling paths pointing to absent/stale files), and `detail` distinguishes proof
+//!       acceptance from withheld file publication.
 //!   - The engine then encodes prefix `length` and calls [`KernelCertifier::certify_unsat`].
 //!   - On [`KernelCertResult::Accepted`], the engine stages `(stem, cnf_bytes, drat_bytes)` and
-//!     records [`CertificateStatus::KernelAccepted`]; files are written only after all checks pass.
+//!     records [`CertificateStatus::KernelAccepted`] with `cnf: None, drat: None` until batch
+//!     publication succeeds.
 //!   - On [`KernelCertResult::Rejected`], the engine records [`CertificateStatus::KernelRejected`],
-//!     writes **zero** certificate files across the whole run, and finishes with
+//!     suppresses batch publication across the whole run (zero files written), and finishes with
 //!     [`TraceRefineStatus::Rejected`] (exit 4) unless superseded by `INVALID_TRACE` (5).
 //!   - Non-certifiable violations (e.g. `OUTCOME_ERROR`, `RANK_NEGATIVE`, `REJECTED_RANK_INCREASED`)
 //!     record [`CertificateStatus::NotApplicable`].
@@ -125,8 +135,10 @@
 //!     is rejected with exit 2), `"rejected"` (MUST name an `action`; missing/null `action` is
 //!     rejected with exit 2; guard false, state unchanged, rank must not increase), `"error"`
 //!     (immediate `REFINEMENT_VIOLATED` / `OUTCOME_ERROR` without projecting the snapshot, even
-//!     when `"state": null`). Step 0 must not specify an `outcome` other than `"applied"` (or
-//!     absent).
+//!     when `"state": null`). Step 0 of **every trace and every partition** MUST NOT specify an
+//!     `action` or an `outcome` other than `"applied"` (or absent); validate all partitions'
+//!     step-0 constraints before checking traces and fail with [`TraceRefineError::Error`] (exit 2),
+//!     NOT `INVALID_TRACE` (exit 5).
 //!   - Raw trace JSON/JSONL parsing MUST use strict JSON rules matching `conformance::strict_json`
 //!     (rejecting duplicate keys, `NaN`/`Infinity`, lone surrogates, and excessive decimal
 //!     exponents), reject unknown record keys (only `state`, `action`, `outcome` allowed), and
@@ -149,10 +161,14 @@
 //!   surviving paths in the pruned belief graph. If every complete explanation passes through a
 //!   forbidden state, the trace is [`TraceRefineStatus::PropertyViolated`] with
 //!   [`ReasonCode::ForbidReached`] (exit 1) and `failed_step` = first dead step. If only some
-//!   explanations hit a forbid, the trace stays `CONFORMS` and records **one** `PropertyWarning`
-//!   **per step** (not per forbid) with `forbid = sorted_unique_texts.join(" | ")` and
-//!   `detail = "{hits} of {explained} explanations satisfy a forbid"` (`trace_refine.py:2241-2246`),
-//!   plus a matching `FORBID_POSSIBLE` entry in `assurance_warnings`.
+//!   - When `--check-properties` is enabled and every surviving explanation hits a forbid,
+//!     `diagnostic.item` MUST be the lexicographically smallest (`BTreeSet`-sorted, deduplicated)
+//!     rendered forbid text at `failed_step` (`trace_refine.py:2231-2238`), NOT the first declared
+//!     match.
+//!   - When only some explanations hit a forbid, the trace stays `CONFORMS` and records **one**
+//!     `PropertyWarning` **per step** (not per forbid) with `forbid = sorted_unique_texts.join(" | ")`
+//!     and `detail = "{hits} of {explained} explanations satisfy a forbid"` (`trace_refine.py:2241-2246`),
+//!     plus a matching `FORBID_POSSIBLE` entry in `assurance_warnings`.
 //!
 //! - **`[Q9]` Report schema (`xiryu-trace-refine/v1`), coverage, premises & JSON parity**:
 //!   - `schema == "xiryu-trace-refine/v1"`. `assurance` always discloses dynamic conformance of
@@ -734,6 +750,15 @@ pub trait KernelCertifier {
     fn certify_unsat(&self, cnf: &CompiledCnf) -> Result<KernelCertResult, TraceRefineError>;
 }
 
+/// One staged certificate pair ready for batch publication after all checks pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingCertificate {
+    pub out_dir: PathBuf,
+    pub stem: String,
+    pub cnf_bytes: Vec<u8>,
+    pub drat_bytes: Vec<u8>,
+}
+
 /// Side-effect boundary for path guards (`keep_inputs`, certificate collision) and output writes.
 pub trait ReportSink {
     /// Validate that `json_out` does not overwrite any path in `inputs` or any `trace[0-9]+.(cnf|drat)`
@@ -754,6 +779,25 @@ pub trait ReportSink {
         cnf_bytes: &[u8],
         drat_bytes: &[u8],
     ) -> Result<(PathBuf, PathBuf), TraceRefineError>;
+
+    /// Persist a complete batch of accepted certificates atomically (preflight all destinations,
+    /// stage exclusively, publish, and roll back on failure). Defaults to sequential
+    /// [`Self::write_certificate`] calls for simple test doubles.
+    fn write_certificates(
+        &self,
+        certs: &[PendingCertificate],
+    ) -> Result<Vec<(PathBuf, PathBuf)>, TraceRefineError> {
+        let mut out = Vec::with_capacity(certs.len());
+        for cert in certs {
+            out.push(self.write_certificate(
+                &cert.out_dir,
+                &cert.stem,
+                &cert.cnf_bytes,
+                &cert.drat_bytes,
+            )?);
+        }
+        Ok(out)
+    }
 
     fn write_json_file(&self, path: &str, payload: &str) -> Result<(), TraceRefineError>;
     fn write_stdout(&self, text: &str) -> Result<(), TraceRefineError>;
