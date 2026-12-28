@@ -19,8 +19,9 @@ protocol LineIO: Sendable {
 /// `list(arguments:)` runs synchronously during `Plan.init` and returns the
 /// bridge's stdout JSON array of case IDs. `run(arguments:)` runs
 /// asynchronously, honors cooperative task cancellation, reaps any spawned
-/// child process before returning or throwing, and returns the bridge's stdout
-/// JSON report.
+/// child process on normal exit or cancellation (or stops waiting after a
+/// bounded cleanup timeout if `SIGKILL` has not been reaped yet), and returns
+/// the bridge's stdout JSON report.
 protocol BridgeRunner: Sendable {
     func list(arguments: [String]) throws -> Data
     func run(arguments: [String]) async throws -> Data

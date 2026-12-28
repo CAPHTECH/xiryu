@@ -281,6 +281,46 @@ private func isProcessGone(_ pid: pid_t) -> Bool {
     return kill(pid, 0) != 0 && errno == ESRCH
 }
 
+private func readPIDs(from url: URL) -> [pid_t] {
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+        return []
+    }
+    return text
+        .split(whereSeparator: { $0.isWhitespace })
+        .compactMap { pid_t($0) }
+        .filter { $0 > 0 }
+}
+
+private func collectPIDs(from pidBox: PIDBox, readyURL: URL) -> [pid_t] {
+    var seen = Set<pid_t>()
+    var result: [pid_t] = []
+    for pid in pidBox.all() + readPIDs(from: readyURL) where pid > 0 && seen.insert(pid).inserted {
+        result.append(pid)
+    }
+    return result
+}
+
+private func killRemainingPIDs(in pidBox: PIDBox, readyURL: URL) {
+    for pid in collectPIDs(from: pidBox, readyURL: readyURL) where !isProcessGone(pid) {
+        kill(pid, SIGKILL)
+    }
+}
+
+private func cancelAndAwait<T: Sendable>(
+    _ task: Task<T, Error>,
+    timeout: Duration,
+    pidBox: PIDBox,
+    readyURL: URL
+) async {
+    task.cancel()
+    try? await withTimeout(timeout, onTimeout: {
+        task.cancel()
+        killRemainingPIDs(in: pidBox, readyURL: readyURL)
+    }) {
+        _ = try? await task.value
+    }
+}
+
 private func waitForFile(_ url: URL, timeout: Duration) async throws -> String {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
@@ -779,15 +819,13 @@ struct XiryuConformanceTests {
         #expect(FileManager.default.fileExists(atPath: bridgePath))
 
         let tempDir = try makeTempDir(prefix: "xiryu-swift-cancel")
+        let readyURL = tempDir.appendingPathComponent("ready.pids")
         let pidBox = PIDBox()
         defer {
-            for pid in pidBox.all() where !isProcessGone(pid) {
-                kill(pid, SIGKILL)
-            }
+            killRemainingPIDs(in: pidBox, readyURL: readyURL)
             try? FileManager.default.removeItem(at: tempDir)
         }
 
-        let readyURL = tempDir.appendingPathComponent("ready.pids")
         let specURL = tempDir.appendingPathComponent("spec.dsl")
         let obsURL = tempDir.appendingPathComponent("obs.toml")
         let planURL = tempDir.appendingPathComponent("plan.json")
@@ -827,17 +865,27 @@ struct XiryuConformanceTests {
         #expect(plan.ids == ["alpha"])
 
         let task = Task { try await plan.check("alpha") }
-        let line = try await waitForFile(readyURL, timeout: .seconds(5))
+        defer { task.cancel() }
+
+        let line: String
+        do {
+            line = try await waitForFile(readyURL, timeout: .seconds(5))
+        } catch {
+            await cancelAndAwait(task, timeout: .seconds(6), pidBox: pidBox, readyURL: readyURL)
+            throw error
+        }
         let parts = line.split(separator: " ").compactMap { pid_t($0) }
-        #expect(parts.count == 2)
         pidBox.store(parts)
+        #expect(parts.count == 2)
+        guard parts.count == 2 else {
+            await cancelAndAwait(task, timeout: .seconds(6), pidBox: pidBox, readyURL: readyURL)
+            return
+        }
 
         task.cancel()
         try await withTimeout(.seconds(6), onTimeout: {
             task.cancel()
-            for pid in pidBox.all() where !isProcessGone(pid) {
-                kill(pid, SIGKILL)
-            }
+            killRemainingPIDs(in: pidBox, readyURL: readyURL)
         }) {
             do {
                 try await task.value
@@ -854,15 +902,13 @@ struct XiryuConformanceTests {
     @Test("ProcessBridgeRunner escalates SIGTERM-ignoring process to SIGKILL")
     func processRunnerEscalatesToSIGKILL() async throws {
         let tempDir = try makeTempDir(prefix: "xiryu-swift-sigkill")
+        let readyURL = tempDir.appendingPathComponent("child.pid")
         let pidBox = PIDBox()
         defer {
-            for pid in pidBox.all() where !isProcessGone(pid) {
-                kill(pid, SIGKILL)
-            }
+            killRemainingPIDs(in: pidBox, readyURL: readyURL)
             try? FileManager.default.removeItem(at: tempDir)
         }
 
-        let readyURL = tempDir.appendingPathComponent("child.pid")
         let scriptURL = tempDir.appendingPathComponent("ignore_term.sh")
         let script = """
         #!/bin/sh
@@ -877,11 +923,18 @@ struct XiryuConformanceTests {
         let task = Task {
             try await runner.run(arguments: [scriptURL.path, readyURL.path])
         }
+        defer { task.cancel() }
 
-        let pidText = try await waitForFile(readyURL, timeout: .seconds(5))
+        let pidText: String
+        do {
+            pidText = try await waitForFile(readyURL, timeout: .seconds(5))
+        } catch {
+            await cancelAndAwait(task, timeout: .seconds(4), pidBox: pidBox, readyURL: readyURL)
+            throw error
+        }
         guard let pid = pid_t(pidText) else {
             Issue.record("invalid pid text: \(pidText)")
-            task.cancel()
+            await cancelAndAwait(task, timeout: .seconds(4), pidBox: pidBox, readyURL: readyURL)
             return
         }
         pidBox.store([pid])
@@ -889,9 +942,7 @@ struct XiryuConformanceTests {
         task.cancel()
         try await withTimeout(.seconds(4), onTimeout: {
             task.cancel()
-            for pid in pidBox.all() where !isProcessGone(pid) {
-                kill(pid, SIGKILL)
-            }
+            killRemainingPIDs(in: pidBox, readyURL: readyURL)
         }) {
             do {
                 _ = try await task.value
@@ -906,15 +957,13 @@ struct XiryuConformanceTests {
     @Test("ProcessBridgeRunner post-exit cancellation returns promptly with inherited stdout writer")
     func processRunnerPostExitCancelWithInheritedStdout() async throws {
         let tempDir = try makeTempDir(prefix: "xiryu-swift-inherited-stdout")
+        let readyURL = tempDir.appendingPathComponent("pids.txt")
         let pidBox = PIDBox()
         defer {
-            for pid in pidBox.all() where !isProcessGone(pid) {
-                kill(pid, SIGKILL)
-            }
+            killRemainingPIDs(in: pidBox, readyURL: readyURL)
             try? FileManager.default.removeItem(at: tempDir)
         }
 
-        let readyURL = tempDir.appendingPathComponent("pids.txt")
         let scriptURL = tempDir.appendingPathComponent("spawn_stdout_holder.sh")
         let script = """
         #!/bin/sh
@@ -930,33 +979,45 @@ struct XiryuConformanceTests {
         let task = Task {
             try await runner.run(arguments: [scriptURL.path, readyURL.path])
         }
+        defer { task.cancel() }
 
-        let line = try await waitForFile(readyURL, timeout: .seconds(5))
+        let line: String
+        do {
+            line = try await waitForFile(readyURL, timeout: .seconds(5))
+        } catch {
+            await cancelAndAwait(task, timeout: .seconds(4), pidBox: pidBox, readyURL: readyURL)
+            throw error
+        }
         let parts = line.split(separator: " ").compactMap { pid_t($0) }
+        pidBox.store(parts)
         #expect(parts.count == 2)
         guard parts.count == 2 else {
-            task.cancel()
+            await cancelAndAwait(task, timeout: .seconds(4), pidBox: pidBox, readyURL: readyURL)
             return
         }
         let parentPID = parts[0]
         let bgPID = parts[1]
-        pidBox.store(parts)
 
-        // Wait briefly for the parent script to exit while the background sleep
-        // keeps the inherited stdout write end open.
+        // Require confirmed parent disappearance/reaping within a bounded deadline
+        // while the background sleep keeps the inherited stdout write end open.
         let clock = ContinuousClock()
-        let exitDeadline = clock.now.advanced(by: .milliseconds(500))
+        let exitDeadline = clock.now.advanced(by: .seconds(5))
         while clock.now < exitDeadline && !isProcessGone(parentPID) {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(!isProcessGone(bgPID))
+        let parentExited = isProcessGone(parentPID)
+        #expect(parentExited, "parent process \(parentPID) did not exit and get reaped within 5s")
+        let bgAlive = !isProcessGone(bgPID)
+        #expect(bgAlive, "background stdout holder \(bgPID) exited before cancellation")
+        guard parentExited && bgAlive else {
+            await cancelAndAwait(task, timeout: .seconds(4), pidBox: pidBox, readyURL: readyURL)
+            return
+        }
 
         task.cancel()
         try await withTimeout(.seconds(4), onTimeout: {
             task.cancel()
-            for pid in pidBox.all() where !isProcessGone(pid) {
-                kill(pid, SIGKILL)
-            }
+            killRemainingPIDs(in: pidBox, readyURL: readyURL)
         }) {
             do {
                 _ = try await task.value
