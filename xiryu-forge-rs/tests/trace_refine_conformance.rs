@@ -319,6 +319,7 @@ enum state = idle | busy
 init state == idle
 action start: state == idle => next.state == busy
 action finish: state == busy => next.state == idle
+forbid false
 ";
 
 const SIMPLE_OBS: &str = "\
@@ -366,6 +367,7 @@ enum vis = a | b
 var secret
 init vis == a
 action flip: vis == a and secret => next.vis == b
+forbid false
 ";
     let obs = format!(
         "schema = \"{OBS_SCHEMA}\"\nhidden = [\"secret\"]\nrank = \"$.r\"\n[map]\nvis = \"$.v\"\n"
@@ -696,6 +698,7 @@ mode bmc
 steps 2
 map held : alice | bob -> bool = false
 action take(u in held): not held[u] => next.held[u]
+forbid false
 ";
     let obs = format!(
         "schema = \"{OBS_SCHEMA}\"\n[map]\nheld = 'object($.held, @, default = false)'\n"
