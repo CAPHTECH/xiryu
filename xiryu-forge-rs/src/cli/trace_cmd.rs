@@ -2556,7 +2556,7 @@ mod tests {
             std::os::unix::fs::symlink(&toml_child, &toml_sym).unwrap();
             let toml_sym_s = toml_sym.to_string_lossy().into_owned();
             let toml_parent_s = toml_parent.to_string_lossy().into_owned();
-            assert!(super::options::keep_inputs(&[("--json-out", Some(&toml_parent_s))], &[&toml_sym_s]).is_err());
+            assert!(crate::cli::options::keep_inputs(&[("--json-out", Some(&toml_parent_s))], &[&toml_sym_s]).is_err());
             let s_toml = HostAttestSink::new();
             assert!(s_toml.check_output_path(Some(&toml_parent_s), &[&toml_sym_s]).is_err());
 
