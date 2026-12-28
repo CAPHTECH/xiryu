@@ -115,16 +115,38 @@
 //!   explanations hit a forbid, the trace stays `CONFORMS` and records `property_warnings` plus a
 //!   `FORBID_POSSIBLE` entry in `assurance_warnings`.
 //!
-//! - **`[Q9]` Report schema (`xiryu-trace-refine/v1`) & output guarantees**:
-//!   `schema == "xiryu-trace-refine/v1"`. `assurance` always discloses dynamic conformance of the
-//!   observed traces only (not a proof). `scope` and `unmodeled` are always non-empty.
-//!   Action coverage counts only traces whose status is `CONFORMS` or `PROPERTY_VIOLATED`; an
-//!   action counts as covered only where it is the unique `certain_label` of a step (rejected
-//!   steps count only under `actions_rejected` / `rejected_steps`).
-//!   `--json` prints compact single-line JSON on stdout (and still writes indented JSON to
-//!   `--json-out PATH` when `PATH != "-"`). `--json-out -` prints indented JSON on stdout only.
-//!   Otherwise `--json-out PATH` writes indented JSON and stdout receives the `[trace]` text
-//!   report.
+//! - **`[Q9]` Report schema (`xiryu-trace-refine/v1`), coverage, premises & JSON parity**:
+//!   - `schema == "xiryu-trace-refine/v1"`. `assurance` always discloses dynamic conformance of
+//!     the observed traces only (not a proof). `scope` and `unmodeled` are always non-empty.
+//!   - Action coverage counts only traces whose status is `CONFORMS` or `PROPERTY_VIOLATED`; an
+//!     action counts as covered only where it is the unique `certain_label` of a step (rejected
+//!     steps count only under `actions_rejected` / `rejected_steps`).
+//!   - **Transition coverage (`trace_refine.py:2850, 2882`)**:
+//!     `distinct_abstract_transitions` (and `transitions_outside_reachable`) counts `(prev_abs,
+//!     cur_abs)` edges ONLY when both endpoints are uniquely determined (`Some`) AND
+//!     `certain_label` is `Some(lab)` where `lab != STUTTER_LABEL && lab != REJECTED_LABEL`.
+//!     `transition_coverage_ratio` is rounded to 4 decimal places (`(x * 10_000.0).round() /
+//!     10_000.0`) when `reachable_transitions > 0`, and `None` otherwise.
+//!   - **Transitivity premises & warnings (`trace_refine.py:2844-2853, 2925-2934`)**:
+//!     `premises.max_abstract_depth_upper_bound` is the maximum across `CONFORMS` /
+//!     `PROPERTY_VIOLATED` traces of the count of steps (`index > 0`) whose `explanations` are NOT
+//!     a subset of `{STUTTER_LABEL, REJECTED_LABEL}` (0 when no trace conforms or violates a
+//!     property). When `!check_init`, set `premises.depth_note = Some("--no-check-init: traces
+//!     may start in a non-initial state, so the depth says nothing about the bmc bound")` and emit
+//!     `"UNCHECKED_START: ..."` in `assurance_warnings`. Otherwise, when `spec.mode == "bmc"` and
+//!     `max_abstract_depth_upper_bound > spec.steps`, emit `"BMC_BOUND_EXCEEDED: ..."` in
+//!     `assurance_warnings`.
+//!   - **Failing-trace prefix retention (`trace_refine.py:2024, 2036, 2257`)**:
+//!     Both `REFINEMENT_VIOLATED` and `INVALID_TRACE` traces MUST retain all already-explained
+//!     prefix `steps` (`0..failed_step`) and set `failing_prefix_length = Some(failed_step + 1)`.
+//!   - **JSON key-omission parity (`trace_refine.py:2036, 2974`)**:
+//!     `render_json` MUST omit `"spec_domain"` when `report.spec_domain.is_none()`, and MUST omit
+//!     `"property_warnings"` on early-fail traces (`status == InvalidTrace || status ==
+//!     RefinementViolated`).
+//!   - `--json` prints compact single-line JSON on stdout (and still writes indented JSON to
+//!     `--json-out PATH` when `PATH != "-"`). `--json-out -` prints indented JSON on stdout only.
+//!     Otherwise `--json-out PATH` writes indented JSON and stdout receives the `[trace]` text
+//!     report.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

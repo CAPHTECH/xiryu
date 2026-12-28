@@ -869,3 +869,145 @@ fn format_text_and_render_json_contract() {
     assert!(indented.contains("\n  \"schema\""));
     assert!(indented.contains(SCHEMA_VERSION));
 }
+
+/// Oracle: [Q9], `trace_refine.py:2850, 2882` — `distinct_abstract_transitions` and
+/// `transitions_outside_reachable` count ONLY edges whose `certain_label` is `Some` and neither
+/// `<stutter>` nor `<rejected>`, and `transition_coverage_ratio` is rounded to 4 decimals.
+#[test]
+fn transition_coverage_excludes_rejected_and_stutter_and_rounds_ratio() {
+    let engine = DefaultTraceRefineEngine;
+    // `start` takes idle -> busy, then `start` is rejected at busy -> busy (guard false),
+    // then `finish` takes busy -> idle. Wait: to have both a rejected edge and a non-trivial
+    // rounded ratio, use a 3-state spec (7 reachable transitions -> 1/7 = 0.1429).
+    let spec = "\
+mode bmc
+steps 4
+enum state = a | b | c
+init state == a
+action ab: state == a => next.state == b
+action bc: state == b => next.state == c
+action ca: state == c => next.state == a
+action ba: state == b => next.state == a
+action ac: state == a => next.state == c
+action cb: state == c => next.state == b
+action aa: state == a => next.state == a
+forbid false
+";
+    let trace = r#"{"steps":[
+      {"state":{"state":"a"}},
+      {"action":"ab","state":{"state":"b"}},
+      {"action":"ab","outcome":"rejected","state":{"state":"b"}}
+    ]}"#;
+    let report = engine
+        .run(&base_req(spec, SIMPLE_OBS, trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("applied + rejected trace must conform");
+
+    assert_eq!(report.status, TraceRefineStatus::Conforms);
+    assert_eq!(report.coverage.rejected_steps, 1);
+    assert_eq!(report.coverage.actions_rejected, vec!["ab"]);
+    assert_eq!(report.coverage.distinct_abstract_transitions, 1);
+    assert_eq!(report.coverage.transitions_outside_reachable, Some(0));
+    assert_eq!(report.coverage.reachable_transitions, Some(7));
+    assert_eq!(report.coverage.transitions_covered, Some(1));
+    assert_eq!(report.coverage.transition_coverage_ratio, Some(0.1429));
+}
+
+/// Oracle: [Q9], `trace_refine.py:2844-2853, 2925-2934` — transitivity premise computes exact
+/// `max_abstract_depth_upper_bound`, emits `UNCHECKED_START` + `depth_note` for `--no-check-init`,
+/// and emits `BMC_BOUND_EXCEEDED` when `max_depth > spec.steps`.
+#[test]
+fn premises_depth_unchecked_start_and_bmc_bound_exceeded() {
+    let engine = DefaultTraceRefineEngine;
+
+    // 1. Failing trace with 0 conforming traces -> max_abstract_depth_upper_bound == 0.
+    let fail_trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let fail_report = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, fail_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("violated trace must return report");
+    assert_eq!(fail_report.premises.max_abstract_depth_upper_bound, 0);
+    assert_eq!(fail_report.premises.depth_note, None);
+
+    // 2. `--no-check-init` sets `depth_note` and emits `UNCHECKED_START` warning.
+    let no_init_trace = r#"{"steps":[{"state":{"state":"busy"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let mut no_init_req = base_req(SIMPLE_SPEC, SIMPLE_OBS, no_init_trace);
+    no_init_req.check_init = false;
+    let no_init_report = engine
+        .run(&no_init_req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("--no-check-init trace must conform");
+    assert_eq!(no_init_report.premises.max_abstract_depth_upper_bound, 1);
+    assert!(no_init_report.premises.depth_note.as_deref().is_some_and(|n| n.contains("--no-check-init")));
+    assert!(no_init_report.assurance_warnings.iter().any(|w| w.starts_with("UNCHECKED_START:")));
+
+    // 3. `max_depth > spec.steps` (3 > 2) emits `BMC_BOUND_EXCEEDED`.
+    let short_spec = "\
+mode bmc
+steps 2
+enum state = idle | busy
+init state == idle
+action start: state == idle => next.state == busy
+action finish: state == busy => next.state == idle
+forbid false
+";
+    let long_trace = r#"{"steps":[
+      {"state":{"state":"idle"}},
+      {"action":"start","state":{"state":"busy"}},
+      {"action":"finish","state":{"state":"idle"}},
+      {"action":"start","state":{"state":"busy"}}
+    ]}"#;
+    let long_report = engine
+        .run(&base_req(short_spec, SIMPLE_OBS, long_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("long trace must conform");
+    assert_eq!(long_report.premises.max_abstract_depth_upper_bound, 3);
+    assert!(long_report.assurance_warnings.iter().any(|w| w.starts_with("BMC_BOUND_EXCEEDED:")));
+}
+
+/// Oracle: [Q9], `trace_refine.py:2024, 2036, 2257, 2974` — failing traces retain prefix `steps`
+/// and `failing_prefix_length = failed_step + 1`; JSON omits `spec_domain` when `None` and omits
+/// `property_warnings` on early-fail `REFINEMENT_VIOLATED` / `INVALID_TRACE` traces.
+#[test]
+fn failing_trace_prefix_and_json_key_omission_parity() {
+    let engine = DefaultTraceRefineEngine;
+
+    // `REFINEMENT_VIOLATED` at step 2 retains steps 0 and 1.
+    let viol_trace = r#"{"steps":[
+      {"state":{"state":"idle"}},
+      {"action":"start","state":{"state":"busy"}},
+      {"action":"start","state":{"state":"busy"}}
+    ]}"#;
+    let viol = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, viol_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("violation must return report");
+    assert_eq!(viol.traces[0].status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(viol.traces[0].failed_step, Some(2));
+    assert_eq!(viol.traces[0].failing_prefix_length, Some(3));
+    assert_eq!(viol.traces[0].steps.len(), 2);
+    let viol_json = engine.render_json(&viol, true);
+    assert!(!viol_json.contains("\"spec_domain\""));
+    assert!(!viol_json.contains("\"property_warnings\""));
+
+    // `INVALID_TRACE` at step 2 retains steps 0 and 1.
+    let inv_trace = r#"{"steps":[
+      {"state":{"state":"idle"}},
+      {"action":"start","state":{"state":"busy"}},
+      {"state":{"state":"unknown"}}
+    ]}"#;
+    let inv = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, inv_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("invalid trace must return report");
+    assert_eq!(inv.traces[0].status, TraceRefineStatus::InvalidTrace);
+    assert_eq!(inv.traces[0].failed_step, Some(2));
+    assert_eq!(inv.traces[0].failing_prefix_length, Some(3));
+    assert_eq!(inv.traces[0].steps.len(), 2);
+    let inv_json = engine.render_json(&inv, true);
+    assert!(!inv_json.contains("\"spec_domain\""));
+    assert!(!inv_json.contains("\"property_warnings\""));
+
+    // Conforming trace includes `property_warnings` key even when empty.
+    let ok_trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"start","state":{"state":"busy"}}]}"#;
+    let ok = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, ok_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("conforming trace must return report");
+    let ok_json = engine.render_json(&ok, true);
+    assert!(!ok_json.contains("\"spec_domain\""));
+    assert!(ok_json.contains("\"property_warnings\":[]"));
+}
