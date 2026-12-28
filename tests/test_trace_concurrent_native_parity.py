@@ -505,7 +505,7 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
             ),
             (
                 "set",
-                "mode bmc\nsteps 2\nset s : a | b = false\naction add: not s[a] => next.s[a]\nforbid false\n",
+                "mode bmc\nsteps 2\nset s : a | b = {}\naction add: not s[a] => next.s[a]\nforbid false\n",
                 'schema = "xiryu-obs/v1"\n[map]\n"s[a]" = "$.a"\n"s[b]" = "$.b"\n',
                 [{"seq": 0, "state": {"a": False, "b": False}}],
             ),
@@ -517,6 +517,7 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
                 nat, py = _run_pair(["trace", "refine", "--concurrent", mp, mo, mh], cwd=self.t)
                 self.assertEqual((nat.returncode, py.returncode), (2, 2), f"nat={nat.stderr} py={py.stderr}")
                 self.assertEqual(nat.stdout, "")
+                self.assertIn("does not support `map` / `set` declarations", nat.stderr)
                 self.assertEqual(nat.stderr, py.stderr)
 
         # --strict-obs warning rejection
@@ -603,6 +604,7 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
             (["trace", "--he"], 0),
             (["trace", "--bogus", "--help"], 0),
             (["trace", "--bogus", "refine"], 2),
+            (["trace", "--bogus", "refine", "--concurrent", "--domain", "foo", "a", "b", "c"], 2),
             (["trace"], 2),
             (["trace", "--"], 2),
             (["trace", "bogus"], 2),

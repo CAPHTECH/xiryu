@@ -1902,15 +1902,15 @@ pub fn cmd_trace_group(raw_args: &[String]) -> ExitCode {
                     };
                 }
                 ConcurrentDispatch::Error(m) => {
-                    if matches!(
+                    if !matches!(
                         m.as_str(),
                         "trace refine --concurrent does not support --domain"
                             | "trace refine --concurrent does not support --check-properties"
                     ) {
-                        return fail("ERROR", &m);
+                        diag(&format!("{REFINE_USAGE}xiryu trace refine: error: {m}\n"));
+                        return ExitCode::from(2);
                     }
-                    diag(&format!("{REFINE_USAGE}xiryu trace refine: error: {m}\n"));
-                    return ExitCode::from(2);
+                    // Defer semantic `--concurrent` conflicts until after parent unrecognized extras.
                 }
                 ConcurrentDispatch::Unrecognized(u) => {
                     extras.push(u);
