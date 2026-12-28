@@ -298,12 +298,127 @@ class ContractGateTest(unittest.TestCase):
             # Python DSFL rejected
             m_py = root / "py.toml"
             m_py.write_text(
-                'schema = "xiryu-contract/v1"\n[[contract]]\nname = "a"\nspec = "s.xry"\ndomain = "sql_migration"\n',
+                'schema = "xiryu-contract/v1"\n[[contract]]\nname = "a"\nspec = "s.xry"\ndomain = "approval_flow"\n',
                 encoding="utf-8",
             )
             res_py = run_xiryu("contract", "check", str(m_py))
             self.assertEqual(res_py.returncode, 2)
             self.assertIn("Python DSFL", res_py.stderr)
+
+            # Mutually exclusive domain + frontend_plugin rejected
+            (root / "p.toml").write_text("", encoding="utf-8")
+            (root / "j.json").write_text("{}", encoding="utf-8")
+            (root / "t.jsonl").write_text("", encoding="utf-8")
+            m_both = root / "both.toml"
+            m_both.write_text(
+                'schema = "xiryu-contract/v1"\n[[contract]]\nname = "a"\nspec = "s.xry"\ndomain = "workflow"\nfrontend_plugin = "p.toml"\n',
+                encoding="utf-8",
+            )
+            res_both = run_xiryu("contract", "check", str(m_both))
+            self.assertEqual(res_both.returncode, 2)
+            self.assertIn("mutually exclusive", res_both.stderr)
+
+            # judgment / trace_check rejected on native Tier 2 sql_migration and frontend_plugin
+            for label, field_line in [
+                ("sql_migration", 'domain = "sql_migration"'),
+                ("plugin", 'frontend_plugin = "p.toml"'),
+            ]:
+                m_j = root / f"j_{label}.toml"
+                m_j.write_text(
+                    f'schema = "xiryu-contract/v1"\n[[contract]]\nname = "a"\nspec = "s.xry"\n{field_line}\n[contract.judgment]\nstore = "j.json"\n',
+                    encoding="utf-8",
+                )
+                res_j = run_xiryu("contract", "check", str(m_j))
+                self.assertEqual(res_j.returncode, 2, msg=res_j.stderr)
+                self.assertIn("judgment checks require a declarative", res_j.stderr)
+
+                m_t = root / f"t_{label}.toml"
+                m_t.write_text(
+                    f'schema = "xiryu-contract/v1"\n[[contract]]\nname = "a"\nspec = "s.xry"\n{field_line}\n[contract.trace_check]\nlog = "t.jsonl"\n',
+                    encoding="utf-8",
+                )
+                res_t = run_xiryu("contract", "check", str(m_t))
+                self.assertEqual(res_t.returncode, 2, msg=res_t.stderr)
+                self.assertIn("trace_check is supported on core .xry and declarative domains only", res_t.stderr)
+
+    def test_native_tier2_sql_migration_and_frontend_plugin_contracts(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            safe_sqlm = REPO / "examples/db/expand_contract_safe.sqlm"
+            shutil.copy2(safe_sqlm, root / "expand_contract_safe.sqlm")
+            plugin_src = REPO / "selftest/v014/plugin"
+            shutil.copytree(plugin_src, root / "plugin")
+
+            manifest = root / "xiryu-contract.toml"
+            manifest.write_text(
+                "\n".join([
+                    'schema = "xiryu-contract/v1"',
+                    'name = "tier2-and-plugin-demo"',
+                    '[[contract]]',
+                    'name = "sql_safe"',
+                    'spec = "expand_contract_safe.sqlm"',
+                    'domain = "sql_migration"',
+                    '[contract.structure]',
+                    'checks = ["coverage", "determinism"]',
+                    '[[contract]]',
+                    'name = "vspec_t1"',
+                    'spec = "plugin/verdict_matrix.vspec"',
+                    'frontend_plugin = "plugin/tier1.toml"',
+                    '[contract.structure]',
+                    'checks = ["coverage", "determinism"]',
+                    '[[contract]]',
+                    'name = "vspec_t2"',
+                    'spec = "plugin/verdict_matrix.vspec"',
+                    'frontend_plugin = "plugin/tier2.toml"',
+                    '[contract.structure]',
+                    'checks = ["coverage", "determinism"]',
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            _git(root, "init", "-b", "main")
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "baseline")
+
+            ev_out = Path(td) / "evidence.json"
+            res = run_xiryu(
+                "contract", "check",
+                "--base-ref", "main",
+                "--evidence-out", str(ev_out),
+                "--json",
+                str(manifest),
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            doc = json.loads(res.stdout)
+            self.assertEqual(doc["result"], "PASS")
+            by_name = {c["name"]: c for c in doc["contracts"]}
+            self.assertEqual(set(by_name), {"sql_safe", "vspec_t1", "vspec_t2"})
+
+            # sql_migration has native_verified_domain evidence and no frontend_plugin key.
+            self.assertNotIn("frontend_plugin", by_name["sql_safe"])
+            self.assertEqual(by_name["sql_safe"]["evidence"]["surface"], "native_verified_domain")
+            self.assertTrue(by_name["sql_safe"]["evidence"]["kernel_certified"])
+            sql_checks = {c["check"]: c for c in by_name["sql_safe"]["checks"]}
+            self.assertEqual(sql_checks["diff"]["status"], "MATCH")
+
+            # Tier 1 plugin records frontend_plugin and non-native evidence.
+            self.assertIn("tier1.toml", by_name["vspec_t1"]["frontend_plugin"])
+            self.assertFalse(by_name["vspec_t1"]["evidence"]["external_frontend"]["translation_validated"])
+            t1_checks = {c["check"]: c for c in by_name["vspec_t1"]["checks"]}
+            self.assertEqual(t1_checks["diff"]["status"], "MATCH")
+
+            # Tier 2 plugin records frontend_plugin and kernel_certified native_verified_domain evidence.
+            self.assertIn("tier2.toml", by_name["vspec_t2"]["frontend_plugin"])
+            self.assertEqual(by_name["vspec_t2"]["evidence"]["surface"], "native_verified_domain")
+            self.assertTrue(by_name["vspec_t2"]["evidence"]["kernel_certified"])
+            t2_checks = {c["check"]: c for c in by_name["vspec_t2"]["checks"]}
+            self.assertEqual(t2_checks["diff"]["status"], "MATCH")
+
+            ev = json.loads(ev_out.read_text(encoding="utf-8"))
+            ev_by_name = {r["contract"]: r for r in ev["records"]}
+            self.assertNotIn("frontend_plugin", ev_by_name["sql_safe"])
+            self.assertIn("tier1.toml", ev_by_name["vspec_t1"]["frontend_plugin"])
+            self.assertIn("tier2.toml", ev_by_name["vspec_t2"]["frontend_plugin"])
 
     def test_contract_action_script_outputs_and_summary(self):
         with tempfile.TemporaryDirectory() as td:

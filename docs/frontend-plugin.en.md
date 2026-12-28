@@ -184,3 +184,15 @@ xiryu check --frontend-plugin examples/plugins/tier1.toml --json --evidence exam
 xiryu check --frontend-plugin examples/plugins/tier2.toml examples/plugins/sample.kv
 xiryu check --frontend-plugin examples/plugins/tier2.toml --json --evidence examples/plugins/sample.kv
 ```
+
+To gate a repository contract backed by an external plugin in `xiryu-contract.toml` (mutually exclusive with `domain`; `judgment` and `trace_check` remain declarative-only and fail closed with exit `2`):
+
+```toml
+[[contract]]
+name = "sample_kv_tier2"
+spec = "examples/plugins/sample.kv"
+frontend_plugin = "examples/plugins/tier2.toml"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+```

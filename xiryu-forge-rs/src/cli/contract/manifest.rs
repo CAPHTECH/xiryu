@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use xiryu_decl_ir::toml::{parse_toml, TomlVal as T};
 
 use crate::cli::tools::{is_declarative_domain_arg, printable_str, CliErr};
+use crate::verified_domain_spec::VerifiedDomainRegistry;
 
 pub const CONTRACT_SCHEMA: &str = "xiryu-contract/v1";
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
@@ -55,10 +56,17 @@ pub(super) struct ContractEntry {
     pub name: String,
     pub description: Option<String>,
     pub spec: PathBuf,
-    /// Raw domain string (`workflow`, `state_machine`, etc., or resolved `.toml` path).
+    /// Raw domain string (`workflow`, `state_machine`, etc., built-in native verified domain like
+    /// `sql_migration`, or resolved `.toml` path). Mutually exclusive with `frontend_plugin`.
     pub domain: Option<String>,
     /// Resolved path if `domain` refers to a local `.toml` file.
     pub domain_file: Option<PathBuf>,
+    /// Resolved path if `frontend_plugin` refers to an external plugin manifest `.toml` file.
+    /// Mutually exclusive with `domain`.
+    pub frontend_plugin: Option<PathBuf>,
+    /// True when `domain` names a built-in native Tier 2 `VerifiedDomain` (e.g. `sql_migration`).
+    #[allow(dead_code)]
+    pub is_native_verified_domain: bool,
     pub code_refs: Vec<String>,
     pub capability: Option<CapabilityCfg>,
     pub structure: Option<StructureCfg>,
@@ -82,6 +90,9 @@ impl ContractManifest {
             out.push(c.spec.clone());
             if let Some(d) = &c.domain_file {
                 out.push(d.clone());
+            }
+            if let Some(fp) = &c.frontend_plugin {
+                out.push(fp.clone());
             }
             if let Some(cap) = &c.capability {
                 if let Some(r) = &cap.req {
@@ -321,6 +332,7 @@ pub(super) fn parse_manifest_str(
                 "description",
                 "spec",
                 "domain",
+                "frontend_plugin",
                 "code_refs",
                 "capability",
                 "structure",
@@ -345,23 +357,49 @@ pub(super) fn parse_manifest_str(
         let spec_raw = read_str(item, &at, "spec")?.unwrap();
         let spec = resolve_rel(base_dir, spec_raw, &format!("{at}.spec"))?;
 
-        let (domain, domain_file) = match read_str(item, &at, "domain")? {
+        let frontend_plugin = match read_str(item, &at, "frontend_plugin")? {
+            Some(fp_raw) => {
+                check_printable(&format!("{at}.frontend_plugin"), fp_raw, 1024, false)?;
+                Some(resolve_rel(
+                    base_dir,
+                    fp_raw,
+                    &format!("{at}.frontend_plugin"),
+                )?)
+            }
+            None => None,
+        };
+
+        let (domain, domain_file, is_native_verified_domain) = match read_str(item, &at, "domain")? {
             Some(d_raw) => {
                 check_printable(&format!("{at}.domain"), d_raw, 1024, false)?;
                 if looks_like_domain_path(d_raw) {
                     let resolved = resolve_rel(base_dir, d_raw, &format!("{at}.domain"))?;
-                    (Some(resolved.to_string_lossy().into_owned()), Some(resolved))
+                    (
+                        Some(resolved.to_string_lossy().into_owned()),
+                        Some(resolved),
+                        false,
+                    )
+                } else if is_declarative_domain_arg(d_raw) {
+                    (Some(d_raw.to_owned()), None, false)
+                } else if crate::verified_domain_registry::default_verified_domain_registry()
+                    .lookup_by_name(d_raw)
+                    .is_some()
+                {
+                    (Some(d_raw.to_owned()), None, true)
                 } else {
-                    if !is_declarative_domain_arg(d_raw) {
-                        return Err(format!(
-                            "{at}.domain: {d_raw:?} is not a declarative DSFL template or domains/{d_raw}/domain.toml (Python DSFLs are not supported in `xiryu contract check`; run `xiryu guard` or `xiryu check --domain {d_raw}`)"
-                        ));
-                    }
-                    (Some(d_raw.to_owned()), None)
+                    return Err(format!(
+                        "{at}.domain: {d_raw:?} is not a declarative DSFL template, domains/{d_raw}/domain.toml, or built-in native verified domain (e.g. sql_migration); Python DSFLs are not supported in `xiryu contract check` (run `xiryu guard` or `xiryu check --domain {d_raw}`)"
+                    ));
                 }
             }
-            None => (None, None),
+            None => (None, None, false),
         };
+
+        if domain.is_some() && frontend_plugin.is_some() {
+            return Err(format!(
+                "{at}: 'domain' and 'frontend_plugin' are mutually exclusive on contract {name:?}"
+            ));
+        }
 
         let mut code_refs = read_str_list(item, &at, "code_refs")?;
         code_refs.sort();
@@ -387,9 +425,9 @@ pub(super) fn parse_manifest_str(
                         "{cat}: must specify at least one of 'req', 'capabilities', or 'must_enable'"
                     ));
                 }
-                if domain.is_none() {
+                if domain.is_none() && frontend_plugin.is_none() {
                     return Err(format!(
-                        "{cat}: capability checks require 'domain' on contract {name:?}"
+                        "{cat}: capability checks require 'domain' or 'frontend_plugin' on contract {name:?}"
                     ));
                 }
                 let depth = read_int(tbl, &cat, "depth", 0)?;
@@ -449,9 +487,9 @@ pub(super) fn parse_manifest_str(
                     read_bool(tbl, &jat, "allow_judgment_change")?.unwrap_or(false);
                 let depth = read_int(tbl, &jat, "depth", 0)?;
                 let max_states = read_int(tbl, &jat, "max_states", 1)?;
-                if domain.is_none() {
+                if domain.is_none() || is_native_verified_domain || frontend_plugin.is_some() {
                     return Err(format!(
-                        "{jat}: judgment checks require 'domain' on contract {name:?}"
+                        "{jat}: judgment checks require a declarative 'domain' on contract {name:?} (not supported on core .xry, native Tier 2 verified domains, or 'frontend_plugin')"
                     ));
                 }
                 Some(JudgmentCfg {
@@ -480,6 +518,11 @@ pub(super) fn parse_manifest_str(
                     ],
                     &["log"],
                 )?;
+                if is_native_verified_domain || frontend_plugin.is_some() {
+                    return Err(format!(
+                        "{tat}: trace_check is supported on core .xry and declarative domains only (not supported on native Tier 2 verified domains or 'frontend_plugin' on contract {name:?})"
+                    ));
+                }
                 let log_raw = read_str(tbl, &tat, "log")?.unwrap();
                 let log = resolve_rel(base_dir, log_raw, &format!("{tat}.log"))?;
                 let map = read_str(tbl, &tat, "map")?
@@ -515,6 +558,8 @@ pub(super) fn parse_manifest_str(
             spec,
             domain,
             domain_file,
+            frontend_plugin,
+            is_native_verified_domain,
             code_refs,
             capability,
             structure,
