@@ -77,13 +77,13 @@ Exit-code mapping: `0` (`MATCH`, `ALLOWED`), `1` (`REMOVED`, `ADDED`, `CHANGED`,
 | `schema` | `"xiryu-diff/v1"` | Envelope / parser dispatch tag |
 | `status` | `MATCH` \| `ALLOWED` \| `REMOVED` \| `ADDED` \| `CHANGED` \| `OLD_ONLY_ACCEPTED` \| `NEW_ONLY_ACCEPTED` \| `BOTH_REJECTED` \| `TV_FAILED` \| `INCOMPARABLE` \| `INCOMPLETE` \| `REJECTED` | Change-audit verdict |
 | `detail`, `scope`, `evidence` | `string` | Verbatim summary, bound/scope, and evidence disclosures |
-| `changes[]` | `string[]` | Structural changes (requirements, assumptions, fairness, mode, horizon) — **never** approved by `--allow`. Empty `[]` on early exits where models were never compared (`cli/diff.rs:1978–2085, 2529–2543`). |
+| `changes[]` | `string[]` | Structural changes (requirements, assumptions, fairness, mode, horizon) — **never** approved by `--allow`. Empty `[]` on early exits where models were never compared (`cli/diff.rs:1978–2085, 2529–2543`), whereas later `INCOMPARABLE` / `TV_FAILED` / `REJECTED` paths after loading both models can preserve already-computed comparison fields (`cli/diff.rs:2087–2130, 2582–2622, 2685–2707`). |
 | `step` | `number \| null` | First-divergence step index |
 | `old_trace`, `new_trace` | `array \| null` | Replayable state/action witness traces |
 | `bounds` | `{ complete, cutoff, checked_steps, depth_limit, max_states, explored_states }` | Exploration completeness (`complete: true` only when `cutoff == null` and `status` in `{"MATCH", "ALLOWED"}`) |
-| `assumptions` | `{ old_count, new_count, changed, old[], new[] }` | Assumption diff. **Caveat:** early exits (`REJECTED`, `TV_FAILED`, `OLD_ONLY_ACCEPTED`, `NEW_ONLY_ACCEPTED`, `BOTH_REJECTED`) emit `old_count: 0, new_count: 0, changed: false, old: [], new: []` because comparison never ran — never interpret that as confirmed equality. |
+| `assumptions` | `{ old_count, new_count, changed, old[], new[] }` | Assumption diff. **Caveat:** when execution stops **before** loading/comparing both models (e.g., pre-alignment dual-domain early exits such as `OLD_ONLY_ACCEPTED`, `NEW_ONLY_ACCEPTED`, `BOTH_REJECTED`, or pre-load `TV_FAILED` / `REJECTED`), `diff` emits `old_count: 0, new_count: 0, changed: false, old: [], new: []` because comparison never ran — never interpret that as confirmed equality. Conversely, `TV_FAILED` after loading both models (`cli/diff.rs:2582–2596, 2610–2622, 2685–2698`), `REJECTED` during post-search certification (`cli/diff.rs:2705–2707`), and `INCOMPARABLE` after partial loading (`cli/diff.rs:2087–2130, 2532–2543`) may retain computed `changes`/`assumptions`/`allowances` while leaving later-phase fields (such as impact lists) empty. |
 | `kernel_proof` | `{ status: "ACCEPTED" \| "REJECTED" \| "NOT_RUN", kind, checked_steps, obligations, detail }` | DRAT certification for `--allow` out-of-scope difference checks |
-| `allowances[]` | `{ id, direction, action, pre, pre_version, post, post_version, reason, matched }[]` (`cli/diff.rs:1194–1207`) | Declared `xiryu-diff-allow/v1` entries (`pre_version: "common"`, `post_version`: `"old"` \| `"new"`, `matched`: match count). Empty `[]` on early exits. |
+| `allowances[]` | `{ id, direction, action, pre, pre_version, post, post_version, reason, matched }[]` (`cli/diff.rs:1194–1207`) | Declared `xiryu-diff-allow/v1` entries (`pre_version: "common"`, `post_version`: `"old"` \| `"new"`, `matched`: match count). Empty `[]` on pre-load early exits (preserved if failure occurred after allowance binding). |
 | `unused_allowances[]` | `string[]` | Allowance IDs with `matched == 0` |
 | `old_spec_sha256`, `new_spec_sha256` | `string \| null` | Content hashes for both versions (`null` on early exits without loaded specs) |
 | `affected_actions[]`, `affected_vars[]`, `affected_properties[]` | `string[]` | Impacted declarations (includes `<sequence>.pc` and lowered written vars when `modified` is empty; empty `[]` on early exits) |
@@ -95,7 +95,7 @@ Exit-code mapping: `0` (`MATCH`, `ALLOWED`), `1` (`REMOVED`, `ADDED`, `CHANGED`,
 
 Consumers ingesting these schemas must preserve every rule below without upgrading strength:
 
-1. **`is_kernel_certified` (`xiryu-forge-rs/src/evidence.rs:103–146`)** — `kernel_certified` inside `xiryu-evidence/v1` is **producer-computed** using the enclosing check `status` (not present inside `xiryu-evidence/v1` itself). A producer sets `true` **only** when all of the following hold simultaneously:
+1. **`is_kernel_certified` (`xiryu-forge-rs/src/evidence.rs:110–152`)** — `kernel_certified` inside `xiryu-evidence/v1` is **producer-computed** using the enclosing check `status` (not present inside `xiryu-evidence/v1` itself). A producer sets `true` **only** when all of the following hold simultaneously:
    - enclosing check `status == "VERIFIED"` (`VIOLATION`, `VACUOUS`, `INCONCLUSIVE`, `REJECTED`, `ERROR` always yield `false`),
    - `stages.solver.status == "checked"`,
    - `stages.solver.evidence_kind` is `"unsat_drat_kernel_checked"` or `"unsat_drat_kernel_rechecked"`,
@@ -122,7 +122,7 @@ Consumers ingesting these schemas must preserve every rule below without upgradi
 7. **`grounding` counts exit `0` only**: failed, errored, inconclusive, rejected, invalid, or skipped checks never set `model_mutation_audited = true`, never contribute to `runtime_grounding`, and never set `extraction_verified = true`.
    - **`model_mutation_audited: true`** establishes `[contract.meta]` **gate acceptance under configured policy** (including when all `SURVIVED` labels are waived via `allow_survived`, `contract_grounding_impl.rs:437–515, 603`), **not** zero surviving mutants.
    - When `runtime_grounding == "none"`, treat the contract as model-only (`model-only; unmodeled: whether the implementation can take this run`).
-8. **Diff closure and early exits**: treat `xiryu-diff/v1` as complete only when `bounds.complete == true` (and with `--allow`, `kernel_proof.status == "ACCEPTED"`). Do **not** treat empty `changes[]`, `assumptions.changed == false`, or empty `allowances[]`/`affected_*[]` on early exits (`REJECTED`, `TV_FAILED`, `OLD_ONLY_ACCEPTED`, `NEW_ONLY_ACCEPTED`, `BOTH_REJECTED`) as confirmed absence of change. Post-allowance continuations and `changes[]` remain unchecked.
+8. **Diff closure and execution-phase caveats**: treat `xiryu-diff/v1` as complete only when `bounds.complete == true` (and with `--allow`, `kernel_proof.status == "ACCEPTED"`). Do **not** infer confirmed absence of change from empty `changes[]`, `assumptions.changed == false`, or empty `allowances[]`/`affected_*[]` when execution halted before that phase ran (distinguish pre-load early exits from post-load `TV_FAILED`, post-search `REJECTED`, and `INCOMPARABLE` paths — check `domain_comparison` and `scope` alongside `status`). Post-allowance continuations and `changes[]` remain unchecked.
 
 ## 3. Live `codegraphen 0.17.0` Compatibility Verification
 
@@ -168,10 +168,11 @@ print("witness_keys:", keys)'
 
 > **`codegraphen 0.17.0` accepts `xiryu-contract-evidence/v1` without error (exit `0`), but silently drops `grounding` and several bridge fields from `hg_evidence.witness_json`.**
 
-Observed comparison on `hg_evidence.witness_json` (11/11 rows verified):
+Observed comparison on `hg_evidence.witness_json` (11/11 rows verified, plus `codegraphen v0.17.0` serializer `src/xiryu_contract.rs:55–135`, `src/xiryu.rs:60–115`):
 
-- **Retained:** `schema`, `surface`, `domain`, `spec`, `status`, `spec_sha256`, `scope_kind`, `bound_steps`, `kernel_certified`, `code_refs`, `matched_ref`, `contract`, `review_status`, plus consumer-computed `target_code_sha256`, `target_file_norm_sha256`, `target_symbol_sha256`.
-- **Silently dropped (absent from `witness_json`):** `grounding` (`model_mutation_audited`, `runtime_grounding`, `extraction_verified`), `meta_status`, `conformance_status`, `extracted_source_status`, `diff_status`, `judgment_status`, `trace_check_status`, `frontend_plugin` / `external_frontend` / `native_domain` / `proof_bundle` metadata, `shared_frontend`, `stages`, and `assumptions[]`.
+- **Retained:** `schema`, `surface`, `domain`, `spec`, `status` (normalized via `merge_worst_contract_status`), `spec_sha256`, `scope_kind`, `bound_steps`, `kernel_certified`, `code_refs`, `matched_ref`, `contract`, `review_status`, plus consumer-computed `target_code_sha256`, `target_file_norm_sha256`, `target_symbol_sha256`.
+- **Retained only when non-null strings** (omitted from serialized JSON when absent or `null`, hence absent from the 11-row root run without `--base-ref` or `trace_check`): `diff_status`, `judgment_status`, `trace_check_status`.
+- **Silently dropped (absent from `witness_json` even when populated in input):** `grounding` (`model_mutation_audited`, `runtime_grounding`, `extraction_verified`), `exit_code`, `meta_status`, `conformance_status`, `extracted_source_status`, `frontend_plugin` / `external_frontend` / `native_domain` / `proof_bundle` metadata, `shared_frontend`, `stages`, and `assumptions[]`.
 
 Consumers that require `grounding`, stage provenance, plugin metadata, or trust assumptions **must retain the original `xiryu-contract-evidence/v1` (or `xiryu-evidence/v1`) envelope** alongside the store. External persistence and verifier-agnostic promotion are tracked in `CAPHTECH/codegraphen#1`.
 

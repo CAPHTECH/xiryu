@@ -96,7 +96,7 @@ APPROVAL_VIOL_AFLOW = REPO / "examples" / "approval_flow" / "unsafe.aflow"
 
 def _write(tmp: str, name: str, text: str) -> str:
     p = Path(tmp) / name
-    p.write_text(text, encoding="utf-8")
+    p.write_text(text, encoding="utf-8", newline="\n")
     return str(p)
 
 
@@ -687,7 +687,7 @@ must_settle s0 -> s1
             self.assertEqual(ev["spec_sha256"], hashlib.sha256(dsl_text.encode("utf-8")).hexdigest())
             self.assertEqual(ev["scope_kind"], "bounded_check")
             self.assertEqual(ev["bound_steps"], 1)
-            self.assertTrue(ev["kernel_certified"])
+            self.assertIs(ev["kernel_certified"], True)
             self.assertEqual(
                 ev["code_refs"],
                 [
@@ -718,7 +718,7 @@ must_settle s0 -> s1
             self.assertEqual(rec_ev["spec_sha256"], hashlib.sha256(MINIMAL_BOOL_1STEP_XRY.encode("utf-8")).hexdigest())
             self.assertEqual(rec_ev["scope_kind"], "bounded_check")
             self.assertEqual(rec_ev["bound_steps"], 1)
-            self.assertTrue(rec_ev["kernel_certified"])
+            self.assertIs(rec_ev["kernel_certified"], True)
             self.assertEqual(rec_ev["code_refs"], [])
 
 
