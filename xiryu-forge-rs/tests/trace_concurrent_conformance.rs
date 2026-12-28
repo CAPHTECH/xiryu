@@ -1286,7 +1286,7 @@ fn constant_op_projection_and_broad_ignore_audit_and_strict_obs() {
         2
     );
 
-    let obs_broad = format!("{COUNTER_OBS_PLAIN}[op.inc]\nignore = [\"$.*\"]\n");
+    let obs_broad = format!("{COUNTER_OBS_PLAIN}[op.inc]\nignore = [\"$[*]\"]\n");
     let rep_b = engine
         .run(&req_with(COUNTER_SPEC, &obs_broad, vec![("h", h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
         .unwrap();
