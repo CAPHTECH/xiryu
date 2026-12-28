@@ -131,8 +131,8 @@ Inputs are passed to `action/contract-action.sh` strictly through environment va
 - Newly added contracts or judgment stores absent at `--base-ref` report `NEW_CONTRACT` / skipped baseline check rather than a historical diff.
 - Unobserved actions reported by `trace check --map` remain unverified unless listed in `require_actions`.
 - Deployed code outside modeled transitions and recorded logs is unchecked.
-- For native Tier 2 `VerifiedDomain` (e.g. `sql_migration`) and Tier 2 `frontend_plugin` contracts, DRAT TV checks Path A == Path B on the parsed semantics (residual correlated-misreading risk remains disclosed in each check's `unmodeled`). External `frontend_plugin` subprocesses run unsandboxed over stdio.
-- When `frontend_plugin` manifest changes relative to `--base-ref`, `diff` compares old and new specs under the current plugin manifest only and discloses that in `unmodeled`.
+- For native Tier 2 `VerifiedDomain` (e.g. `sql_migration`) and Tier 2 `frontend_plugin` contracts, DRAT TV checks Path A == Path B on the parsed semantics (residual correlated-misreading risk remains disclosed in each check's `unmodeled`, including `diff`). External `frontend_plugin` subprocesses run unsandboxed over stdio, and `xiryu contract check` forwards their `[xiryu] WARNING:` lines to `stderr`.
+- When a contract's `frontend_plugin` manifest contents or selected `domain`/`frontend_plugin` entry changes relative to `--base-ref` (or the baseline manifest did not define the contract), `diff` compares old and new specs under the current frontend only and discloses that in `unmodeled`. External plugin executable/script changes since `--base-ref` are not re-executed at `--base-ref`.
 
 ## Governance, Policy-Tampering Defense & Proof-Bundle Audit (`examples/security/governance/`)
 

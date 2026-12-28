@@ -1,5 +1,5 @@
 //! Strict parser and validator for `xiryu-contract/v1` manifests (`xiryu-contract.toml`).
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -59,11 +59,15 @@ pub(super) struct ContractEntry {
     /// Raw domain string (`workflow`, `state_machine`, etc., built-in native verified domain like
     /// `sql_migration`, or resolved `.toml` path). Mutually exclusive with `frontend_plugin`.
     pub domain: Option<String>,
+    /// Normalized manifest-declared `domain` value (for baseline selection-change detection).
+    pub raw_domain: Option<String>,
     /// Resolved path if `domain` refers to a local `.toml` file.
     pub domain_file: Option<PathBuf>,
     /// Resolved path if `frontend_plugin` refers to an external plugin manifest `.toml` file.
     /// Mutually exclusive with `domain`.
     pub frontend_plugin: Option<PathBuf>,
+    /// Normalized manifest-declared `frontend_plugin` value (for baseline selection-change detection).
+    pub raw_frontend_plugin: Option<String>,
     /// True when `domain` names a built-in native Tier 2 `VerifiedDomain` (e.g. `sql_migration`).
     #[allow(dead_code)]
     pub is_native_verified_domain: bool,
@@ -255,6 +259,36 @@ fn looks_like_domain_path(raw: &str) -> bool {
         || raw.starts_with('.')
 }
 
+pub(super) fn normalize_rel_key(raw: &str) -> String {
+    let mut s = raw.replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_owned();
+    }
+    s
+}
+
+/// Extract each `[[contract]]`'s normalized `(domain, frontend_plugin)` selection from a
+/// baseline manifest TOML string without requiring referenced files to exist on disk.
+pub(super) fn parse_baseline_selections(
+    raw: &str,
+) -> Option<BTreeMap<String, (Option<String>, Option<String>)>> {
+    let doc = parse_toml(raw.trim_start_matches('\u{feff}')).ok()?;
+    let entries = doc.get("contract").and_then(T::as_array)?;
+    let mut out = BTreeMap::new();
+    for item in entries {
+        let Some(name) = item.get("name").and_then(T::as_str) else {
+            continue;
+        };
+        let dom = item.get("domain").and_then(T::as_str).map(normalize_rel_key);
+        let fp = item
+            .get("frontend_plugin")
+            .and_then(T::as_str)
+            .map(normalize_rel_key);
+        out.insert(name.to_owned(), (dom, fp));
+    }
+    Some(out)
+}
+
 pub(super) fn load_manifest(path: &Path) -> Result<ContractManifest, CliErr> {
     if !path.is_file() {
         return Err(CliErr::msg(format!(
@@ -357,43 +391,43 @@ pub(super) fn parse_manifest_str(
         let spec_raw = read_str(item, &at, "spec")?.unwrap();
         let spec = resolve_rel(base_dir, spec_raw, &format!("{at}.spec"))?;
 
-        let frontend_plugin = match read_str(item, &at, "frontend_plugin")? {
+        let (frontend_plugin, raw_frontend_plugin) = match read_str(item, &at, "frontend_plugin")? {
             Some(fp_raw) => {
                 check_printable(&format!("{at}.frontend_plugin"), fp_raw, 1024, false)?;
-                Some(resolve_rel(
-                    base_dir,
-                    fp_raw,
-                    &format!("{at}.frontend_plugin"),
-                )?)
+                let resolved = resolve_rel(base_dir, fp_raw, &format!("{at}.frontend_plugin"))?;
+                (Some(resolved), Some(normalize_rel_key(fp_raw)))
             }
-            None => None,
+            None => (None, None),
         };
 
-        let (domain, domain_file, is_native_verified_domain) = match read_str(item, &at, "domain")? {
-            Some(d_raw) => {
-                check_printable(&format!("{at}.domain"), d_raw, 1024, false)?;
-                if looks_like_domain_path(d_raw) {
-                    let resolved = resolve_rel(base_dir, d_raw, &format!("{at}.domain"))?;
-                    (
-                        Some(resolved.to_string_lossy().into_owned()),
-                        Some(resolved),
-                        false,
-                    )
-                } else if is_declarative_domain_arg(d_raw) {
-                    (Some(d_raw.to_owned()), None, false)
-                } else if crate::verified_domain_registry::default_verified_domain_registry()
-                    .lookup_by_name(d_raw)
-                    .is_some()
-                {
-                    (Some(d_raw.to_owned()), None, true)
-                } else {
-                    return Err(format!(
-                        "{at}.domain: {d_raw:?} is not a declarative DSFL template, domains/{d_raw}/domain.toml, or built-in native verified domain (e.g. sql_migration); Python DSFLs are not supported in `xiryu contract check` (run `xiryu guard` or `xiryu check --domain {d_raw}`)"
-                    ));
+        let (domain, raw_domain, domain_file, is_native_verified_domain) =
+            match read_str(item, &at, "domain")? {
+                Some(d_raw) => {
+                    check_printable(&format!("{at}.domain"), d_raw, 1024, false)?;
+                    let norm = normalize_rel_key(d_raw);
+                    if looks_like_domain_path(d_raw) {
+                        let resolved = resolve_rel(base_dir, d_raw, &format!("{at}.domain"))?;
+                        (
+                            Some(resolved.to_string_lossy().into_owned()),
+                            Some(norm),
+                            Some(resolved),
+                            false,
+                        )
+                    } else if is_declarative_domain_arg(d_raw) {
+                        (Some(d_raw.to_owned()), Some(norm), None, false)
+                    } else if crate::verified_domain_registry::default_verified_domain_registry()
+                        .lookup_by_name(d_raw)
+                        .is_some()
+                    {
+                        (Some(d_raw.to_owned()), Some(norm), None, true)
+                    } else {
+                        return Err(format!(
+                            "{at}.domain: {d_raw:?} is not a declarative DSFL template, domains/{d_raw}/domain.toml, or built-in native verified domain (e.g. sql_migration); Python DSFLs are not supported in `xiryu contract check` (run `xiryu guard` or `xiryu check --domain {d_raw}`)"
+                        ));
+                    }
                 }
-            }
-            None => (None, None, false),
-        };
+                None => (None, None, None, false),
+            };
 
         if domain.is_some() && frontend_plugin.is_some() {
             return Err(format!(
@@ -557,8 +591,10 @@ pub(super) fn parse_manifest_str(
             description,
             spec,
             domain,
+            raw_domain,
             domain_file,
             frontend_plugin,
+            raw_frontend_plugin,
             is_native_verified_domain,
             code_refs,
             capability,
