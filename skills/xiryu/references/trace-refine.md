@@ -2,7 +2,7 @@
 
 ## When to use
 
-Use `xiryu trace refine` to check whether recorded raw JSON / JSONL implementation snapshots refine an abstract `.xry` spec (or declarative `--domain` `.dsl` spec) through a fail-closed `obs.toml` observation projection. For a log that already has every variable in the names of the spec, use [`trace check`](trace-check.md).
+Use `xiryu trace refine` (native Rust for serial runs since Issue #457 Step 1; `--concurrent` remains delegated to Python) to check whether recorded raw JSON / JSONL implementation snapshots refine an abstract `.xry` spec (or declarative `--domain` `.dsl` spec) through a fail-closed `obs.toml` observation projection. For a log that already has every variable in the names of the spec, use [`trace check`](trace-check.md).
 
 When a spec declares 1-arg finite `map` / `set` state (`.xry` `map`/`set` or declarative `--domain` Phase 2 `map`/`set` and per-field record-valued maps / pools), use whole-map JSON object projection `m = 'object($.path, value_expr[, default = expr])'` in `obs.toml` `[map]` instead of hand-writing one `[map]` entry per cell. The same `obs.toml` works across `xiryu trace refine`, `xiryu trace attest`, `xiryu conformance`, and `xiryu distinguish`.
 
@@ -36,6 +36,7 @@ counts = 'object($.users, @.n, default = 0)'               # explicit default fo
 | `1` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` | A trace step violates `init`, `assume`/`rule`, action guard/effect/frame, `trans`, `rank`, `outcome`, or (`--check-properties`) reaches a `forbid`. |
 | `2` | `ERROR` | Static `obs.toml` / spec / CLI error, undefined `$` path outside `exists`/`coalesce`, or `--strict-obs` audit failure. |
 | `3` | `COVERAGE_INSUFFICIENT` | `--require-action-coverage` failed because at least one declared action was never uniquely explained. |
+| `4` | `REJECTED` | `xiryu-kernel` rejected a DRAT proof for a failing-prefix UNSAT obligation (`--emit-certificate`; all certificate writes are deferred, so zero certificate files are written across the run, including if another trace fails with `INVALID_TRACE` `5`). |
 | `5` | `INVALID_TRACE` | Projection failed on a snapshot: `MAP_NOT_TOTAL` or `UNMAPPED_FIELD`. |
 
 ### `MAP_NOT_TOTAL` (exit 5) for `object(...)`

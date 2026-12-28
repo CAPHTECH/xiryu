@@ -7,7 +7,8 @@ intentionally hosts ONLY the following bounded delegation scope:
   - Custom Python DSFL escape hatch (`check --domain <Python DSFL>`, `domain check/verify <Python DSFL>`,
     and the acceptance gate of `domain new` for Python DSFLs).
   - Deferred trace tools pending phased native migration (see `DELEGATION_DEBT_INVENTORY` in
-    `xiryu-forge-rs/src/audit_spec.rs` and issue #457): `trace refine` (`trace_refine.py`, `trace_concurrent.py`)
+    `xiryu-forge-rs/src/audit_spec.rs` and issue #457): `trace refine --concurrent` (`trace_concurrent.py`;
+    serial `trace refine` runs natively since Step 1, `trace_refine.py` is kept as the parity reference)
     and `trace attest` (`source_attest.py`).
   - Exploratory source-review tools: `test source`, `test mutate`, and the source-review step used
     by `test rank`.

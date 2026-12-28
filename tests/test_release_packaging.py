@@ -395,7 +395,7 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
             env["XIRYU_PYTHON"] = sys.executable
 
             def used(extra: dict[str, str]) -> str:
-                return subprocess.run([str(root / "bin/xiryu"), "trace", "refine"], env={**env, **extra}, cwd=root,
+                return subprocess.run([str(root / "bin/xiryu"), "trace", "refine", "--concurrent", "a", "b", "c"], env={**env, **extra}, cwd=root,
                                       capture_output=True, text=True, timeout=60).stdout.strip()
 
             self.assertEqual(used({"XIRYU_HOME": str(homes["home"])}), "home")
@@ -420,19 +420,19 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
             )
             env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
             env.update({"XIRYU_HOME": str(REPO), "XIRYU_PYTHON": str(fake_py), "MARKER": str(marker)})
-            p = subprocess.run([str(bindir / "xiryu"), "trace", "refine", "a", "b", "c"], env=env, cwd=root,
+            p = subprocess.run([str(bindir / "xiryu"), "trace", "refine", "--concurrent", "a", "b", "c"], env=env, cwd=root,
                                capture_output=True, text=True, timeout=60)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(Path(marker.read_text()).resolve(), sib.resolve())
 
             env["XIRYU_CADICAL"] = "/explicit/cadical"
-            subprocess.run([str(bindir / "xiryu"), "trace", "refine", "a", "b", "c"], env=env, cwd=root,
+            subprocess.run([str(bindir / "xiryu"), "trace", "refine", "--concurrent", "a", "b", "c"], env=env, cwd=root,
                            capture_output=True, text=True, timeout=60)
             self.assertEqual(marker.read_text(), "/explicit/cadical")
 
             sib.unlink()
             env.pop("XIRYU_CADICAL")
-            subprocess.run([str(bindir / "xiryu"), "trace", "refine", "a", "b", "c"], env=env, cwd=root,
+            subprocess.run([str(bindir / "xiryu"), "trace", "refine", "--concurrent", "a", "b", "c"], env=env, cwd=root,
                            capture_output=True, text=True, timeout=60)
             self.assertEqual(marker.read_text(), "<unset>")
 

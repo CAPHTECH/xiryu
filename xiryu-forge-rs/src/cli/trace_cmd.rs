@@ -5,18 +5,34 @@
 //! Exit codes: 0 CONFORMS, 1 PROPERTY_VIOLATED (flipped by `--expect-violation`), 5 INVALID_TRACE,
 //! 2 for a usage, SPEC, ANNOTATION or other error (no report).
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use xiryu_decl_ir::expr::resolve_includes;
+
 use crate::annotations::posix_normpath;
+use crate::annotations::read_xry_annotations;
+use crate::cnf::{DeclKind, Mode, Spec};
+use crate::conformance::Names;
 use crate::meta_common::printable;
 use crate::py_text::{py_decimal, py_isspace, py_repr, py_strerror, py_utf8_reason};
+use crate::solver::{solve_and_certify_capturing, verify_kernel_protocol, SolveOutcome, SolverConfig};
 use crate::trace_check::{check_trace, check_trace_mapped, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
 use crate::trace_json::{jprintable, Out};
+use crate::trace_refine_impl::DefaultTraceRefineEngine;
+use crate::trace_refine_spec::{
+    DispatchDecision, KernelCertResult, KernelCertifier, KernelSatResult, LoadedSpec,
+    PendingCertificate, RefineRequest, ReportSink, SpecLoader, TraceInput, TraceRefineEngine,
+    TraceRefineError, MAX_REACH_WORK,
+};
+use crate::tv::{validate_translation_for, TvScope};
+use crate::xry_parser::{parse_xry_resolved, parse_xry_spec, XryLine};
 
-use super::fired_spec::{traced, Source};
+use super::fired_spec::{schema as load_decl_schema, traced, translate as translate_decl, Source};
+use super::tools::{delegate_to_python, find_cadical, find_kernel};
 use super::{include_base_for_path, py_path_str};
 
 const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]
@@ -58,8 +74,59 @@ options:
                         are still checked)
 ";
 
-/// The top-level usage xiryu-forge/delegate.py prints with `unrecognized arguments`.
+/// The top-level usage pinned by `tests/golden/trace.golden.json` (`trace check`).
 pub(super) const TOP_USAGE: &str = "usage: xiryu [-h] [--version] {check,domain,trace,conformance,guard} ...\n";
+
+/// The top-level usage `xiryu-forge/delegate.py` prints with `unrecognized arguments` (`trace refine`).
+const REFINE_TOP_USAGE: &str = "usage: xiryu [-h] [--version] {test,check,domain,trace,guard} ...\n";
+
+const REFINE_USAGE: &str = "usage: xiryu trace refine [-h] [--jsonl] [--json-out PATH] [--no-check-init]
+                          [--require-action-coverage] [--domain DOMAIN]
+                          [--emit-certificate DIR] [--strict-obs]
+                          [--check-properties] [--concurrent] [--json]
+                          SPEC OBS TRACE [TRACE ...]
+";
+
+const REFINE_HELP_BODY: &str = "
+positional arguments:
+  SPEC                  Path to the abstract `.xry` spec
+  OBS                   Path to the observation projection (obs.toml)
+  TRACE                 Raw JSON trace file(s); '-' reads one trace from stdin
+
+options:
+  -h, --help            show this help message and exit
+  --jsonl               Parse TRACE files as JSON-lines step records
+  --json-out PATH       Write JSON report (`xiryu-trace-refine/v1`) to PATH,
+                        or '-' for stdout-only JSON
+  --no-check-init       Do not require the first state to satisfy `init`
+                        (`assume` is still checked)
+  --require-action-coverage
+                        Exit 3 (COVERAGE_INSUFFICIENT) unless every spec
+                        action is the unique explanation of some step
+  --domain DOMAIN       SPEC is a declarative `.dsl` of this declarative
+                        domain (as in `refine --domain`; kernel-certified
+                        1-step translation validation must pass, else exit 2)
+  --emit-certificate DIR
+                        For each REFINEMENT_VIOLATED trace whose belief set
+                        became empty, write traceN.cnf and traceN.drat to DIR
+                        after xiryu-kernel accepted the DRAT proof (needs
+                        CaDiCaL; kernel rejection exits 4 REJECTED and writes
+                        zero certificates; tool/solver errors exit 2)
+  --strict-obs          Exit 2 if the obs.toml soundness audit has a warning
+                        (constant projection, more than half of the variables
+                        hidden, all-wildcard ignore, unmapped_fields =
+                        \"allow\", more JSON values ignored than read)
+  --check-properties    Also evaluate the spec's forbid/invariant lines on
+                        every explained abstract state (exit 1
+                        PROPERTY_VIOLATED)
+  --concurrent          TRACE files are concurrent histories (operations with
+                        [start_seq, end_seq] intervals and quiescent
+                        snapshots): check linearizability against the spec
+                        (exit 1 NON_LINEARIZABLE); see docs/trace-
+                        concurrent.en.md
+  --json                Print the `xiryu-trace-refine/v1` report as one
+                        compact single-line JSON on stdout (no text report)
+";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Act {
@@ -560,7 +627,7 @@ pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     })
 }
 
-/// `trace refine` and `trace attest` run in Python: refuse here a report on any file that the command line names.
+/// `trace refine --concurrent` and `trace attest` run in Python: refuse here a report on any file that the command line names.
 pub(super) fn keep_inputs(args: &[String]) -> Result<(), String> {
     let (mut out, mut inputs, mut rest) = (None, vec![], args.iter());
     while let Some(arg) = rest.next() {
@@ -704,6 +771,803 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     ExitCode::from(code)
 }
 
+fn domain_expr_count(spec: &Spec) -> usize {
+    spec.decls
+        .iter()
+        .filter(|d| d.kind != DeclKind::Bool)
+        .map(|d| {
+            let n = d.values.len();
+            1 + n * n.saturating_sub(1) / 2
+        })
+        .sum()
+}
+
+fn cli_err_msg(e: super::tools::CliErr) -> String {
+    match e {
+        super::tools::CliErr::Msg(m) | super::tools::CliErr::Spec(m) => m,
+    }
+}
+
+fn conf_err_to_refine(e: crate::conformance::ConfErr) -> TraceRefineError {
+    match e {
+        crate::conformance::ConfErr::Annotation(m) => TraceRefineError::Annotation(m),
+        crate::conformance::ConfErr::Cli(super::tools::CliErr::Spec(m)) => TraceRefineError::Spec(m),
+        crate::conformance::ConfErr::Cli(super::tools::CliErr::Msg(m)) => TraceRefineError::Error(m),
+        crate::conformance::ConfErr::Msg(m)
+        | crate::conformance::ConfErr::Limit(_, m)
+        | crate::conformance::ConfErr::Unsupported(m) => TraceRefineError::Error(m),
+    }
+}
+
+fn init_solver_config() -> Result<SolverConfig, TraceRefineError> {
+    let cadical = find_cadical().map_err(|e| TraceRefineError::Error(cli_err_msg(e)))?;
+    let kernel = find_kernel("XIRYU_KERNEL", "xiryu-kernel")
+        .map_err(|e| TraceRefineError::Error(cli_err_msg(e)))?;
+    verify_kernel_protocol(&kernel).map_err(|e| TraceRefineError::Error(e.message().to_owned()))?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
+    Ok(SolverConfig {
+        cadical,
+        kernel,
+        threads,
+        skip_protocol_check: true,
+        cancel: None,
+        parent_cancel: None,
+    })
+}
+
+fn is_trace_cert_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("trace") else { return false };
+    let Some((digits, ext)) = rest.split_once('.') else { return false };
+    matches!(ext, "cnf" | "drat") && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn resolve_path_for_compare(path: &Path) -> PathBuf {
+    if let Ok(c) = fs::canonicalize(path) {
+        return c;
+    }
+    let start = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut queue: std::collections::VecDeque<PathBuf> = start
+        .components()
+        .map(|c| PathBuf::from(c.as_os_str()))
+        .collect();
+    let mut resolved = PathBuf::new();
+    let mut hops = 0usize;
+    while let Some(comp) = queue.pop_front() {
+        let s = comp.as_os_str();
+        if s == "." {
+            continue;
+        }
+        if s == ".." {
+            if resolved.parent().is_some() {
+                resolved.pop();
+            }
+            continue;
+        }
+        resolved.push(&comp);
+        if hops < 40 {
+            if let Ok(meta) = fs::symlink_metadata(&resolved) {
+                if meta.file_type().is_symlink() {
+                    if let Ok(target) = fs::read_link(&resolved) {
+                        hops += 1;
+                        if target.is_absolute() {
+                            resolved.clear();
+                        } else {
+                            resolved.pop();
+                        }
+                        let mut prefix: Vec<PathBuf> = target
+                            .components()
+                            .map(|c| PathBuf::from(c.as_os_str()))
+                            .collect();
+                        while let Some(pc) = prefix.pop() {
+                            queue.push_front(pc);
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Ok(c) = fs::canonicalize(&resolved) {
+            resolved = c;
+        }
+    }
+    resolved
+}
+
+fn create_exclusive_temp(dir: &Path, label: &str, bytes: &[u8]) -> Result<PathBuf, TraceRefineError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!(".{label}.tmp.{pid}.{n}"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
+                    drop(file);
+                    let _ = fs::remove_file(&candidate);
+                    return Err(TraceRefineError::Error(format!(
+                        "cannot write certificate to {}: {}",
+                        dir.display(),
+                        py_strerror(&e)
+                    )));
+                }
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(TraceRefineError::Error(format!(
+                    "cannot write certificate to {}: {}",
+                    dir.display(),
+                    py_strerror(&e)
+                )));
+            }
+        }
+    }
+    Err(TraceRefineError::Error(format!(
+        "cannot allocate unique temporary certificate file in {}",
+        dir.display()
+    )))
+}
+
+fn pick_backup_path(dir: &Path, label: &str) -> Result<PathBuf, TraceRefineError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static BAK_SEQ: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let n = BAK_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!(".{label}.bak.{pid}.{n}"));
+        if fs::symlink_metadata(&candidate).is_err() {
+            return Ok(candidate);
+        }
+    }
+    Err(TraceRefineError::Error(format!(
+        "cannot allocate unique backup path in {}",
+        dir.display()
+    )))
+}
+
+struct HostSpecLoader;
+
+impl SpecLoader for HostSpecLoader {
+    fn load_spec(
+        &self,
+        spec_text: &str,
+        base_dir: Option<&Path>,
+        source_name: Option<&str>,
+        domain: Option<&str>,
+        spec_path: Option<&Path>,
+    ) -> Result<LoadedSpec, TraceRefineError> {
+        if let Some(dom) = domain {
+            let schema = load_decl_schema("trace refine", dom).map_err(conf_err_to_refine)?;
+            let src_label = spec_path
+                .map(|p| py_path_str(p))
+                .or_else(|| source_name.map(str::to_owned));
+            let source = Source {
+                text: spec_text,
+                base: base_dir,
+                name: src_label.as_deref(),
+            };
+            let (decl, xry) = translate_decl(&schema, source, TvScope::IncludeTransitions)
+                .map_err(conf_err_to_refine)?;
+            let spec = parse_xry_spec(&xry).map_err(TraceRefineError::Spec)?;
+            let sem = xiryu_decl_semantics::build_semantics(&decl)
+                .map_err(|e| TraceRefineError::Spec(e.message))?;
+            let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(TraceRefineError::Error)?;
+            let cfg = init_solver_config()?;
+            let tv = validate_translation_for(&cfg, &sem, &spec, TvScope::IncludeTransitions)
+                .map_err(|e| TraceRefineError::Error(e.message().to_owned()))?;
+            let label = src_label.as_deref().unwrap_or("<spec>");
+            if let Some(why) = tv.failure(label, &schema.name) {
+                return Err(TraceRefineError::Error(why));
+            }
+            if spec.mode == Mode::Bmc && spec.steps == 0 {
+                return Err(TraceRefineError::Error(format!(
+                    "trace refine --domain: {label} has `steps 0`, so its translation validation does not \
+                     cover the step relation a trace needs; use `steps >= 1` (no verdict)"
+                )));
+            }
+            let names = Names::domain(&decl, &spec).map_err(conf_err_to_refine)?;
+            let dec = domain_expr_count(&spec);
+            Ok(LoadedSpec {
+                spec,
+                names,
+                domain: Some(dom.to_owned()),
+                domain_expr_count: dec,
+            })
+        } else {
+            let resolved = resolve_includes(spec_text, "include", true, base_dir, source_name)
+                .map_err(|e| TraceRefineError::Spec(e.message))?;
+            let xry_lines: Vec<XryLine<'_>> = resolved
+                .iter()
+                .map(|sl| XryLine {
+                    text: sl.text.as_str(),
+                    file: sl.file.as_deref(),
+                    line_no: sl.line_no,
+                })
+                .collect();
+            let spec = parse_xry_resolved(&xry_lines).map_err(TraceRefineError::Spec)?;
+            read_xry_annotations(spec_text, base_dir, source_name, &spec)
+                .map_err(|e| TraceRefineError::Annotation(e.to_string()))?;
+            let names = Names::xry(&spec);
+            let dec = domain_expr_count(&spec);
+            Ok(LoadedSpec {
+                spec,
+                names,
+                domain: None,
+                domain_expr_count: dec,
+            })
+        }
+    }
+}
+
+struct HostKernelCertifier {
+    cfg: RefCell<Option<SolverConfig>>,
+}
+
+impl HostKernelCertifier {
+    fn new() -> Self {
+        Self { cfg: RefCell::new(None) }
+    }
+
+    fn config(&self) -> Result<SolverConfig, TraceRefineError> {
+        if let Some(cfg) = self.cfg.borrow().as_ref() {
+            return Ok(cfg.clone());
+        }
+        let cfg = init_solver_config()?;
+        *self.cfg.borrow_mut() = Some(cfg.clone());
+        Ok(cfg)
+    }
+}
+
+impl KernelCertifier for HostKernelCertifier {
+    fn check_sat(&self, cnf: &crate::cnf::CompiledCnf) -> Result<KernelSatResult, TraceRefineError> {
+        let cfg = self.config()?;
+        let (outcome, _) = solve_and_certify_capturing(&cfg, cnf)
+            .map_err(|e| TraceRefineError::Error(e.message().to_owned()))?;
+        match outcome {
+            // `validated_model` returns 1-indexed `vals[v]`; Spec contract is 0-indexed `assignment[v - 1]`.
+            SolveOutcome::Sat(vals) => {
+                if vals.len() < cnf.num_vars + 1 {
+                    return Err(TraceRefineError::Error(
+                        "trace refine: CaDiCaL returned a truncated SAT model".to_owned(),
+                    ));
+                }
+                Ok(KernelSatResult::Sat(vals[1..=cnf.num_vars].to_vec()))
+            }
+            SolveOutcome::Unsat(_) => Ok(KernelSatResult::Unsat),
+            SolveOutcome::Rejected(detail) => Err(TraceRefineError::Error(format!(
+                "trace refine: xiryu-kernel rejected proof for explainable prefix: {detail}"
+            ))),
+        }
+    }
+
+    fn certify_unsat(&self, cnf: &crate::cnf::CompiledCnf) -> Result<KernelCertResult, TraceRefineError> {
+        let cfg = self.config()?;
+        let (outcome, artifact) = solve_and_certify_capturing(&cfg, cnf)
+            .map_err(|e| TraceRefineError::Error(e.message().to_owned()))?;
+        match outcome {
+            SolveOutcome::Sat(_) => Err(TraceRefineError::Error(
+                "trace refine: the certificate CNF is satisfiable although the belief set is empty \
+                 (encoder/checker disagreement; no certificate, no verdict)"
+                    .to_owned(),
+            )),
+            SolveOutcome::Unsat(_) => {
+                let Some(art) = artifact else {
+                    return Err(TraceRefineError::Error(
+                        "trace refine: internal error: missing DRAT artifact after kernel acceptance".to_owned(),
+                    ));
+                };
+                Ok(KernelCertResult::Accepted {
+                    cnf_bytes: art.cnf_bytes,
+                    drat_bytes: art.drat_bytes,
+                })
+            }
+            SolveOutcome::Rejected(detail) => Ok(KernelCertResult::Rejected { detail }),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+fn norm_json_out_for_check(raw: &str) -> Option<String> {
+    if raw == "-" {
+        return None;
+    }
+    let n = py_path_str(Path::new(raw));
+    // `options::keep_files` treats literal "-" as stdout for `--json-out`, and trailing slashes
+    // like `./-/` fail `is_file()` on Unix even though `write_json_out` normalizes them to `-`.
+    Some(if n == "-" { "./-".to_owned() } else { n })
+}
+
+struct HostReportSink {
+    protected: RefCell<Vec<PathBuf>>,
+    protected_ids: RefCell<std::collections::HashSet<(u64, u64)>>,
+    raw_inputs: RefCell<Vec<String>>,
+}
+
+impl HostReportSink {
+    fn new() -> Self {
+        Self {
+            protected: RefCell::new(Vec::new()),
+            protected_ids: RefCell::new(std::collections::HashSet::new()),
+            raw_inputs: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn check_not_protected(&self, target: &Path, label: &str) -> Result<(), TraceRefineError> {
+        let norm_str = py_path_str(target);
+        let norm = Path::new(&norm_str);
+        let raw_inputs = self.raw_inputs.borrow();
+        let refs: Vec<&str> = raw_inputs.iter().map(String::as_str).collect();
+        super::options::keep_inputs(
+            &[(
+                if label == "--emit-certificate" { "--emit-certificate" } else { "--json-out" },
+                Some(norm_str.as_str()),
+            )],
+            &refs,
+        )
+        .map_err(TraceRefineError::Error)?;
+        let resolved = resolve_path_for_compare(norm);
+        if self.protected.borrow().iter().any(|p| p == &resolved) {
+            return Err(TraceRefineError::Error(format!(
+                "refusing to overwrite protected path via {label}: {}",
+                target.display()
+            )));
+        }
+        if let Some(id) = file_id(norm) {
+            if self.protected_ids.borrow().contains(&id) {
+                return Err(TraceRefineError::Error(format!(
+                    "refusing to overwrite protected file (hardlink/alias) via {label}: {}",
+                    target.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn write_certificates_with<F>(
+        &self,
+        certs: &[PendingCertificate],
+        mut rename_fn: F,
+    ) -> Result<Vec<(PathBuf, PathBuf)>, TraceRefineError>
+    where
+        F: FnMut(&Path, &Path) -> std::io::Result<()>,
+    {
+        if certs.is_empty() {
+            return Ok(Vec::new());
+        }
+        // 1. Preflight every destination (path + file-id/hardlink identity) before creating dirs or temps.
+        let mut seen_dests: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let mut seen_ids: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        let mut planned: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(certs.len());
+        for cert in certs {
+            let cnf_path = cert.out_dir.join(format!("{}.cnf", cert.stem));
+            let drat_path = cert.out_dir.join(format!("{}.drat", cert.stem));
+            self.check_not_protected(&cnf_path, "--emit-certificate")?;
+            self.check_not_protected(&drat_path, "--emit-certificate")?;
+            for dest in [&cnf_path, &drat_path] {
+                if dest.is_dir() {
+                    return Err(TraceRefineError::Error(format!(
+                        "cannot write certificate to {}: destination is a directory",
+                        dest.display()
+                    )));
+                }
+                let resolved = resolve_path_for_compare(dest);
+                if !seen_dests.insert(resolved) {
+                    return Err(TraceRefineError::Error(format!(
+                        "duplicate certificate destination in batch: {}",
+                        dest.display()
+                    )));
+                }
+                if let Some(id) = file_id(dest) {
+                    if !seen_ids.insert(id) {
+                        return Err(TraceRefineError::Error(format!(
+                            "duplicate certificate file identity (hardlink) in batch: {}",
+                            dest.display()
+                        )));
+                    }
+                }
+            }
+            planned.push((cnf_path, drat_path));
+        }
+
+        // 2. Ensure directories exist and re-verify destinations (in case symlinks appeared).
+        for (cert, (cnf_path, drat_path)) in certs.iter().zip(&planned) {
+            fs::create_dir_all(&cert.out_dir).map_err(|e| {
+                TraceRefineError::Error(format!(
+                    "cannot write certificate to {}: {}",
+                    cert.out_dir.display(),
+                    py_strerror(&e)
+                ))
+            })?;
+            self.check_not_protected(cnf_path, "--emit-certificate")?;
+            self.check_not_protected(drat_path, "--emit-certificate")?;
+        }
+
+        // 3. Stage the entire batch into exclusive `create_new(true)` temp files.
+        let mut staged: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(certs.len());
+        let cleanup_staged = |items: &[(PathBuf, PathBuf)]| {
+            for (c, d) in items {
+                let _ = fs::remove_file(c);
+                let _ = fs::remove_file(d);
+            }
+        };
+        for cert in certs {
+            let cnf_tmp = match create_exclusive_temp(&cert.out_dir, &format!("{}.cnf", cert.stem), &cert.cnf_bytes) {
+                Ok(p) => p,
+                Err(e) => {
+                    cleanup_staged(&staged);
+                    return Err(e);
+                }
+            };
+            let drat_tmp = match create_exclusive_temp(&cert.out_dir, &format!("{}.drat", cert.stem), &cert.drat_bytes) {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = fs::remove_file(&cnf_tmp);
+                    cleanup_staged(&staged);
+                    return Err(e);
+                }
+            };
+            staged.push((cnf_tmp, drat_tmp));
+        }
+
+        // 4. Publish every file with per-file backup and full batch rollback (surfacing recovery errors).
+        struct PublishedFile {
+            dest: PathBuf,
+            backup: Option<PathBuf>,
+        }
+        let mut published_files: Vec<PublishedFile> = Vec::with_capacity(certs.len() * 2);
+        let rollback = |items: Vec<PublishedFile>, remaining_staged: &[(PathBuf, PathBuf)], rfn: &mut F| -> Vec<String> {
+            let mut rec_errs = Vec::new();
+            for pf in items.into_iter().rev() {
+                if let Err(e) = fs::remove_file(&pf.dest) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        rec_errs.push(format!("remove {}: {}", pf.dest.display(), py_strerror(&e)));
+                    }
+                }
+                if let Some(bak) = pf.backup {
+                    if let Err(e) = rfn(&bak, &pf.dest) {
+                        rec_errs.push(format!(
+                            "restore {} from {}: {}",
+                            pf.dest.display(),
+                            bak.display(),
+                            py_strerror(&e)
+                        ));
+                    }
+                }
+            }
+            cleanup_staged(remaining_staged);
+            rec_errs
+        };
+        let format_pub_err = |out_dir: &Path, cause: &str, rec_errs: Vec<String>| -> TraceRefineError {
+            if rec_errs.is_empty() {
+                TraceRefineError::Error(format!(
+                    "cannot write certificate to {}: {cause}",
+                    out_dir.display()
+                ))
+            } else {
+                TraceRefineError::Error(format!(
+                    "cannot write certificate to {}: {cause} (rollback errors: {})",
+                    out_dir.display(),
+                    rec_errs.join("; ")
+                ))
+            }
+        };
+
+        for idx in 0..certs.len() {
+            let out_dir = &certs[idx].out_dir;
+            let stem = &certs[idx].stem;
+            let (cnf_path, drat_path) = (&planned[idx].0, &planned[idx].1);
+            let (cnf_tmp, drat_tmp) = (staged[idx].0.clone(), staged[idx].1.clone());
+            for (kind, dest, tmp) in [("cnf", cnf_path, cnf_tmp), ("drat", drat_path, drat_tmp)] {
+                let backup = if fs::symlink_metadata(dest).is_ok() {
+                    let bak = match pick_backup_path(out_dir, &format!("{stem}.{kind}")) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            let rec = rollback(published_files, &staged[idx..], &mut rename_fn);
+                            return Err(format_pub_err(out_dir, e.message(), rec));
+                        }
+                    };
+                    if let Err(e) = rename_fn(dest, &bak) {
+                        let rec = rollback(published_files, &staged[idx..], &mut rename_fn);
+                        return Err(format_pub_err(out_dir, &py_strerror(&e), rec));
+                    }
+                    Some(bak)
+                } else {
+                    None
+                };
+                if let Err(e) = rename_fn(&tmp, dest) {
+                    let mut rec = Vec::new();
+                    if let Some(bak) = &backup {
+                        if let Err(re) = rename_fn(bak, dest) {
+                            rec.push(format!(
+                                "restore {} from {}: {}",
+                                dest.display(),
+                                bak.display(),
+                                py_strerror(&re)
+                            ));
+                        }
+                    }
+                    let _ = fs::remove_file(&tmp);
+                    rec.extend(rollback(published_files, &staged[idx..], &mut rename_fn));
+                    return Err(format_pub_err(out_dir, &py_strerror(&e), rec));
+                }
+                published_files.push(PublishedFile {
+                    dest: dest.clone(),
+                    backup,
+                });
+            }
+        }
+
+        // 5. All renames succeeded: delete temporary backups.
+        for pf in published_files {
+            if let Some(bak) = pf.backup {
+                let _ = fs::remove_file(&bak);
+            }
+        }
+        Ok(planned)
+    }
+}
+
+impl ReportSink for HostReportSink {
+    fn check_output_path(
+        &self,
+        json_out: Option<&str>,
+        certificate_dir: Option<&Path>,
+        inputs: &[&str],
+    ) -> Result<(), TraceRefineError> {
+        // Stdout is strictly the raw literal "-"; `./-` is a file path written via `py_path_str`!
+        let norm_json = json_out.and_then(norm_json_out_for_check);
+        let norm_json_ref = norm_json.as_deref();
+        // Union with previously registered inputs so a narrower follow-up call from the engine
+        // never drops resolved named/directory domain inputs registered by the CLI host.
+        // Normalize input paths via `py_path_str` to match `read_input`.
+        let mut raw = self.raw_inputs.borrow().clone();
+        for s in inputs {
+            if !s.is_empty() && !is_stdin_target(s) {
+                let ns = py_path_str(Path::new(s));
+                if !raw.iter().any(|e| e == &ns) {
+                    raw.push(ns);
+                }
+            }
+        }
+        let raw_refs: Vec<&str> = raw.iter().map(String::as_str).collect();
+        super::options::keep_inputs(&[("--json-out", norm_json_ref)], &raw_refs)
+            .map_err(TraceRefineError::Error)?;
+        let mut protected = self.protected.borrow().clone();
+        let mut protected_ids = self.protected_ids.borrow().clone();
+        for s in &raw {
+            let p = Path::new(s);
+            let rp = resolve_path_for_compare(p);
+            if !protected.contains(&rp) {
+                protected.push(rp);
+            }
+            if let Some(id) = file_id(p) {
+                protected_ids.insert(id);
+            }
+        }
+        if let Some(out) = norm_json_ref {
+            let out_path = Path::new(out);
+            let target = resolve_path_for_compare(out_path);
+            if let Some(cert_dir) = certificate_dir {
+                let cert_resolved = resolve_path_for_compare(cert_dir);
+                let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if target.parent() == Some(cert_resolved.as_path()) && is_trace_cert_name(name) {
+                    return Err(TraceRefineError::Error(format!(
+                        "--json-out {out} would overwrite a certificate file in --emit-certificate {}",
+                        cert_dir.display()
+                    )));
+                }
+            }
+            if !protected.contains(&target) {
+                protected.push(target);
+            }
+            if let Some(id) = file_id(out_path) {
+                protected_ids.insert(id);
+            }
+        }
+        if let Some(cert_dir) = certificate_dir {
+            let cert_resolved = resolve_path_for_compare(cert_dir);
+            if protected.iter().any(|p| p == &cert_resolved)
+                || file_id(cert_dir).is_some_and(|id| protected_ids.contains(&id))
+            {
+                return Err(TraceRefineError::Error(format!(
+                    "--emit-certificate {} collides with a protected input or --json-out path",
+                    cert_dir.display()
+                )));
+            }
+        }
+        *self.raw_inputs.borrow_mut() = raw;
+        *self.protected.borrow_mut() = protected;
+        *self.protected_ids.borrow_mut() = protected_ids;
+        Ok(())
+    }
+
+    fn write_certificate(
+        &self,
+        out_dir: &Path,
+        stem: &str,
+        cnf_bytes: &[u8],
+        drat_bytes: &[u8],
+    ) -> Result<(PathBuf, PathBuf), TraceRefineError> {
+        let mut published = self.write_certificates(&[PendingCertificate {
+            out_dir: out_dir.to_path_buf(),
+            stem: stem.to_owned(),
+            cnf_bytes: cnf_bytes.to_vec(),
+            drat_bytes: drat_bytes.to_vec(),
+        }])?;
+        published
+            .pop()
+            .ok_or_else(|| TraceRefineError::Error("internal error: empty certificate batch".to_owned()))
+    }
+
+    fn write_certificates(
+        &self,
+        certs: &[PendingCertificate],
+    ) -> Result<Vec<(PathBuf, PathBuf)>, TraceRefineError> {
+        self.write_certificates_with(certs, |from, to| fs::rename(from, to))
+    }
+
+    fn write_json_file(&self, path: &str, payload: &str) -> Result<(), TraceRefineError> {
+        write_json_out(path, payload).map_err(TraceRefineError::Error)
+    }
+
+    fn write_stdout(&self, text: &str) -> Result<(), TraceRefineError> {
+        let mut out = std::io::stdout().lock();
+        out.write_all(text.as_bytes()).and_then(|()| out.flush()).map_err(|e| {
+            let detail = match e.raw_os_error() {
+                Some(n) => format!("[Errno {n}] {}", py_strerror(&e)),
+                None => py_strerror(&e),
+            };
+            TraceRefineError::Error(format!("aborted ({}: {}); no verdict", os_error_class(&e), one_line(&detail)))
+        })
+    }
+}
+
+/// `xiryu trace refine ARGS` (`raw_args`: full argv starting with `trace`; `argv`: words after `refine`).
+/// Serial runs execute natively via `DefaultTraceRefineEngine`; `--concurrent` delegates to `xiryu-forge/delegate.py`.
+pub fn cmd_trace_refine(raw_args: &[String], argv: &[String]) -> ExitCode {
+    let engine = DefaultTraceRefineEngine;
+    let args = match engine.classify_dispatch(argv) {
+        DispatchDecision::Native(a) => a,
+        DispatchDecision::DelegateConcurrent(_) => {
+            if let Err(m) = keep_inputs(&raw_args[1..]) {
+                return fail("ERROR", &m);
+            }
+            return delegate_to_python(raw_args, "`xiryu trace refine --concurrent`");
+        }
+        DispatchDecision::Help => {
+            return match write_stdout(&format!("{REFINE_USAGE}{REFINE_HELP_BODY}")) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(code) => code,
+            };
+        }
+        DispatchDecision::Error(m) => {
+            diag(&format!("{REFINE_USAGE}xiryu trace refine: error: {m}\n"));
+            return ExitCode::from(2);
+        }
+        DispatchDecision::Unrecognized(m) => {
+            diag(&format!("{REFINE_TOP_USAGE}xiryu: error: unrecognized arguments: {m}\n"));
+            return ExitCode::from(2);
+        }
+    };
+
+    let stdin_count = [args.spec.as_str(), args.obs.as_str()]
+        .into_iter()
+        .chain(args.traces.iter().map(String::as_str))
+        .filter(|a| is_stdin_target(a))
+        .count();
+    if stdin_count > 1 {
+        return fail("ERROR", "at most one of SPEC, OBS and TRACE may read stdin");
+    }
+    if is_stdin_target(&args.spec) || is_stdin_target(&args.obs) {
+        return fail("ERROR", "SPEC and OBS must be files (only TRACE may be '-')");
+    }
+
+    let sink = HostReportSink::new();
+    let domain_file = args.domain.as_deref().map(super::options::domain_file);
+    let mut input_refs: Vec<&str> = Vec::with_capacity(args.traces.len() + 3);
+    input_refs.push(&args.spec);
+    input_refs.push(&args.obs);
+    for t in &args.traces {
+        input_refs.push(t);
+    }
+    if let Some(df) = domain_file.as_deref().filter(|s| !s.is_empty()) {
+        input_refs.push(df);
+    }
+    let cert_dir = args.certificate_dir.as_deref().map(PathBuf::from);
+    if let Err(e) = sink.check_output_path(args.json_out.as_deref(), cert_dir.as_deref(), &input_refs) {
+        return fail(e.tag(), e.message());
+    }
+
+    let spec_text = match read_input(&args.spec) {
+        Ok(t) => t,
+        Err(m) => return fail("ERROR", &m),
+    };
+    let obs_text = match read_input(&args.obs) {
+        Ok(t) => t,
+        Err(m) => return fail("ERROR", &m),
+    };
+    let mut traces: Vec<TraceInput> = Vec::with_capacity(args.traces.len());
+    for ta in &args.traces {
+        if ta == "-" {
+            match read_stdin_trace() {
+                Ok(text) => traces.push(TraceInput { name: "<stdin>".to_owned(), text }),
+                Err(m) => return fail("ERROR", &m),
+            }
+        } else {
+            match read_input(ta) {
+                Ok(text) => traces.push(TraceInput { name: ta.clone(), text }),
+                Err(m) => return fail("ERROR", &m),
+            }
+        }
+    }
+
+    let spec_path = PathBuf::from(py_path_str(Path::new(&args.spec)));
+    let (base_dir, source_name) = include_base_for_path(&spec_path);
+    let req = RefineRequest {
+        spec_arg: args.spec,
+        spec_text,
+        base_dir,
+        source_name,
+        spec_path: Some(spec_path),
+        obs_arg: args.obs,
+        obs_text,
+        traces,
+        jsonl: args.jsonl,
+        json_out: args.json_out.clone(),
+        check_init: args.check_init,
+        require_action_coverage: args.require_action_coverage,
+        domain: args.domain,
+        certificate_dir: cert_dir,
+        strict_obs: args.strict_obs,
+        check_properties: args.check_properties,
+        json_compact: args.json_compact,
+        reach_budget: MAX_REACH_WORK,
+    };
+
+    let loader = HostSpecLoader;
+    let certifier = HostKernelCertifier::new();
+    let report = match engine.run(&req, &loader, &certifier, &sink) {
+        Ok(r) => r,
+        Err(TraceRefineError::Spec(m)) => return fail("SPEC ERROR", &m),
+        Err(TraceRefineError::Annotation(m)) => return fail("ANNOTATION ERROR", &m),
+        Err(e) => return fail(e.tag(), e.message()),
+    };
+
+    let payload = engine.render_json(&report, false) + "\n";
+    let stdout_text = if args.json_compact {
+        if let Some(path) = args.json_out.as_deref().filter(|p| *p != "-") {
+            if let Err(e) = sink.write_json_file(path, &payload) {
+                return fail(e.tag(), e.message());
+            }
+        }
+        engine.render_json(&report, true) + "\n"
+    } else if args.json_out.as_deref() == Some("-") {
+        payload
+    } else {
+        if let Some(path) = args.json_out.as_deref() {
+            if let Err(e) = sink.write_json_file(path, &payload) {
+                return fail(e.tag(), e.message());
+            }
+        }
+        engine.format_text_report(&report)
+    };
+    if let Err(e) = sink.write_stdout(&stdout_text) {
+        return fail(e.tag(), e.message());
+    }
+    ExitCode::from(report.exit_code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,5 +1625,141 @@ mod tests {
             assert!(!is_stdin_target("/proc/12a/fd/0"));
             assert!(!is_stdin_target("x.json"));
         }
+    }
+
+    #[test]
+    fn host_report_sink_protects_aliases_and_rolls_back_batch() {
+        let base = std::env::temp_dir().join(format!("xiryu-sink-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let spec = base.join("s.xry");
+        let obs = base.join("o.toml");
+        let tr = base.join("t.json");
+        let dom_dir = base.join("dom");
+        fs::create_dir_all(&dom_dir).unwrap();
+        let dom_toml = dom_dir.join("domain.toml");
+        fs::write(&spec, "spec-orig").unwrap();
+        fs::write(&obs, "obs-orig").unwrap();
+        fs::write(&tr, "tr-orig").unwrap();
+        fs::write(&dom_toml, "[domain]\nname = \"d\"\nextends = \"parent.toml\"\n").unwrap();
+        let parent_toml = dom_dir.join("parent.toml");
+        fs::write(&parent_toml, "parent-orig").unwrap();
+
+        let sink = HostReportSink::new();
+        let cert_dir = base.join("certs");
+        let dom_dir_s = dom_dir.to_string_lossy().into_owned();
+        let spec_s = spec.to_string_lossy().into_owned();
+        let obs_s = obs.to_string_lossy().into_owned();
+        let tr_s = tr.to_string_lossy().into_owned();
+        sink.check_output_path(None, Some(&cert_dir), &[&spec_s, &obs_s, &tr_s, &dom_dir_s]).unwrap();
+
+        // Narrower follow-up call from engine must NOT drop `dom_dir` / `parent.toml`.
+        sink.check_output_path(None, Some(&cert_dir), &[&spec_s, &obs_s, &tr_s]).unwrap();
+        let trailing = format!("{}/", spec.display());
+        assert!(sink.check_output_path(Some(&trailing), Some(&cert_dir), &[&spec_s]).is_err());
+
+        // Raw `./-` is a file path (NOT stdout `-`) and input `spec.xry/` normalizes to `spec.xry`.
+        assert_eq!(norm_json_out_for_check("-"), None);
+        assert_eq!(norm_json_out_for_check("./-").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("././-").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("./-/").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("-/").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("spec.xry/").as_deref(), Some("spec.xry"));
+        let dash_file = base.join("-");
+        fs::write(&dash_file, "dash-orig").unwrap();
+        let dash_sink = HostReportSink::new();
+        let dash_s = dash_file.to_string_lossy().into_owned();
+        let spec_slash = format!("{spec_s}/");
+        dash_sink.check_output_path(None, None, &[&dash_s, &spec_slash]).unwrap();
+        assert!(dash_sink.check_output_path(Some(&dash_s), None, &[]).is_err());
+        assert!(dash_sink.check_output_path(Some(&spec_s), None, &[]).is_err());
+
+        // Preflight rejects directory destination without modifying existing pair 0.
+        fs::create_dir_all(&cert_dir).unwrap();
+        fs::write(cert_dir.join("trace0.cnf"), "old-cnf").unwrap();
+        fs::write(cert_dir.join("trace0.drat"), "old-drat").unwrap();
+        fs::create_dir_all(cert_dir.join("trace1.drat")).unwrap();
+        let err = sink.write_certificates(&[
+            PendingCertificate { out_dir: cert_dir.clone(), stem: "trace0".into(), cnf_bytes: b"new-c".to_vec(), drat_bytes: b"new-d".to_vec() },
+            PendingCertificate { out_dir: cert_dir.clone(), stem: "trace1".into(), cnf_bytes: b"new-c1".to_vec(), drat_bytes: b"new-d1".to_vec() },
+        ]);
+        assert!(err.is_err());
+        assert_eq!(fs::read_to_string(cert_dir.join("trace0.cnf")).unwrap(), "old-cnf");
+        assert_eq!(fs::read_to_string(cert_dir.join("trace0.drat")).unwrap(), "old-drat");
+        assert!(!cert_dir.join("trace1.cnf").exists());
+        let mut names: Vec<String> = fs::read_dir(&cert_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["trace0.cnf", "trace0.drat", "trace1.drat"]);
+
+        // Exercise REAL post-publication rollback: fail on publishing trace1.drat after trace0.{cnf,drat}
+        // were backed up & published and trace1.cnf was newly published.
+        let rb_dir = base.join("rb");
+        fs::create_dir_all(&rb_dir).unwrap();
+        fs::write(rb_dir.join("trace0.cnf"), "old-cnf").unwrap();
+        fs::write(rb_dir.join("trace0.drat"), "old-drat").unwrap();
+        let pair_batch = [
+            PendingCertificate { out_dir: rb_dir.clone(), stem: "trace0".into(), cnf_bytes: b"new-c0".to_vec(), drat_bytes: b"new-d0".to_vec() },
+            PendingCertificate { out_dir: rb_dir.clone(), stem: "trace1".into(), cnf_bytes: b"new-c1".to_vec(), drat_bytes: b"new-d1".to_vec() },
+        ];
+        let rb_err = sink
+            .write_certificates_with(&pair_batch, |from, to| {
+                if to == rb_dir.join("trace1.drat") && from.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp.")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected failure"));
+                }
+                fs::rename(from, to)
+            })
+            .unwrap_err();
+        assert!(rb_err.message().contains("injected failure"));
+        assert!(!rb_err.message().contains("rollback errors:"));
+        assert_eq!(fs::read_to_string(rb_dir.join("trace0.cnf")).unwrap(), "old-cnf");
+        assert_eq!(fs::read_to_string(rb_dir.join("trace0.drat")).unwrap(), "old-drat");
+        assert!(!rb_dir.join("trace1.cnf").exists());
+        assert!(!rb_dir.join("trace1.drat").exists());
+        let mut rb_names: Vec<String> = fs::read_dir(&rb_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        rb_names.sort();
+        assert_eq!(rb_names, vec!["trace0.cnf", "trace0.drat"]);
+
+        // Exercise recovery-error surfacing when restoring a backup fails during rollback.
+        let rec_err = sink
+            .write_certificates_with(&pair_batch, |from, to| {
+                if to == rb_dir.join("trace1.drat") && from.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp.")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected publish failure"));
+                }
+                if to == rb_dir.join("trace0.cnf") && from.file_name().is_some_and(|n| n.to_string_lossy().contains(".bak.")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected restore failure"));
+                }
+                fs::rename(from, to)
+            })
+            .unwrap_err();
+        assert!(rec_err.message().contains("rollback errors:"));
+        assert!(rec_err.message().contains("restore"));
+        assert!(rec_err.message().contains(".bak."));
+
+        #[cfg(unix)]
+        {
+            let hl_dir = base.join("hl");
+            fs::create_dir_all(&hl_dir).unwrap();
+            let c0 = hl_dir.join("trace0.cnf");
+            let d0 = hl_dir.join("trace0.drat");
+            fs::write(&c0, "shared").unwrap();
+            fs::hard_link(&c0, &d0).unwrap();
+            assert!(sink.write_certificates(&[PendingCertificate {
+                out_dir: hl_dir.clone(), stem: "trace0".into(), cnf_bytes: b"a".to_vec(), drat_bytes: b"b".to_vec(),
+            }]).is_err());
+            let _ = fs::remove_file(&d0);
+            let _ = fs::remove_file(&c0);
+            fs::hard_link(&parent_toml, &c0).unwrap();
+            assert!(sink.write_certificates(&[PendingCertificate {
+                out_dir: hl_dir, stem: "trace0".into(), cnf_bytes: b"a".to_vec(), drat_bytes: b"b".to_vec(),
+            }]).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

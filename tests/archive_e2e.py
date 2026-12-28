@@ -164,7 +164,7 @@ RANK = ["test", "rank", "--domain", "workflow", "--source", "a.py", "--req", "go
 # Phase A: delegated rows without Python. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": _no_python("check", "--domain", "approval_flow", "x.aflow"),
-    "`trace refine`": _no_python("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
+    "`trace refine --concurrent`": _no_python("trace", "refine", "--concurrent", "s.xry", "obs.toml", "t_ok.json"),
     "`test`": _no_python("test", "source") + _no_python(*RANK),
     "`domain list` (checkout has Python DSFLs)": [Case(["domain", "list"], 0, ("workflow: READY",))],
     "`domain check <Python DSFL>`": _no_python("domain", "check", "sql_migration"),
@@ -179,11 +179,11 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--domain", "approval_flow", "unsafe_pay_without_approval.aflow"], 1,
              ("[xiryu] Result: VIOLATION",), heavy=True),
     ],
-    "`trace refine`": [
-        Case(["trace", "refine", "tr_approval.xry", "obs.toml", "self_approval.json"], 1, ("REFINEMENT_VIOLATED",),
-             compare=True),
-        Case(["trace", "refine", "--require-action-coverage", "tr_approval.xry", "obs.toml", "good.json"], 3,
-             ("COVERAGE_INSUFFICIENT",), compare=True),
+    "`trace refine --concurrent`": [
+        Case(["trace", "refine", "--concurrent", "--jsonl", "counter.xry", "obs_counter.toml", "counter_lost_update.jsonl"],
+             1, ("NON_LINEARIZABLE",), compare=True),
+        Case(["trace", "refine", "--concurrent", "--jsonl", "counter.xry", "obs_counter.toml", "counter_linearizable.jsonl"],
+             0, ("CONFORMS",), compare=True),
     ],
     "`domain list` (checkout has Python DSFLs)": [
         Case(["domain", "list"], 0, ("sql_migration", "approval_flow"), compare=True),
@@ -210,6 +210,10 @@ PHASE_C_DATA = {
     "examples/trace_refine/obs.toml": "obs.toml",
     "examples/trace_refine/good.json": "good.json",
     "examples/trace_refine/self_approval.json": "self_approval.json",
+    "examples/trace_refine/counter.xry": "counter.xry",
+    "examples/trace_refine/obs_counter.toml": "obs_counter.toml",
+    "examples/trace_refine/counter_linearizable.jsonl": "counter_linearizable.jsonl",
+    "examples/trace_refine/counter_lost_update.jsonl": "counter_lost_update.jsonl",
 }
 
 
@@ -389,6 +393,7 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     work = root / "work_b"
     work.mkdir()
     (work / "s.xry").write_text(cov._SPEC, encoding="utf-8")
+    (work / "obs.toml").write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
     (work / "t.json").write_text(cov._TRACE_OK, encoding="utf-8")
     (work / "map.txt").write_text("x := x\n", encoding="utf-8")
     (work / "w.dsl").write_text(cov._DSL, encoding="utf-8")
