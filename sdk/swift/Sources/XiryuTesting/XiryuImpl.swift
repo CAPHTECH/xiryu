@@ -25,185 +25,525 @@ struct StdioLineIO: LineIO {
     }
 }
 
-private final class PipeBox: @unchecked Sendable {
-    let pipe: Pipe
-
-    init(_ pipe: Pipe) {
-        self.pipe = pipe
-    }
-}
-
-private final class ReadResultBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-    private var error: Error?
-
-    func store(data: Data, error: Error?) {
-        lock.lock()
-        self.data = data
-        self.error = error
-        lock.unlock()
-    }
-
-    func take() -> (data: Data, error: Error?) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (data, error)
-    }
-}
-
-private final class ProcessController: @unchecked Sendable {
+private final class ListProcessController: @unchecked Sendable {
     private let lock = NSLock()
     private let killGrace: Duration
     private let exitSemaphore = DispatchSemaphore(value: 0)
     private var launched = false
     private var exited = false
     private var signaledExit = false
-    private var cancelled = false
+    private var sentSIGTERM = false
+    private var sentSIGKILL = false
     private var pid: pid_t = 0
     private var process: Process?
-    private var killWorkItem: DispatchWorkItem?
+    private var terminationReason: Process.TerminationReason = .exit
+    private var terminationStatus: Int32 = -1
 
     init(killGrace: Duration) {
         self.killGrace = killGrace
     }
 
-    var hasExited: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return exited
-    }
-
-    func prepareToLaunch(_ process: Process) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if cancelled {
-            return false
+    func prepareToLaunch(_ process: Process) {
+        lock.withLock {
+            self.process = process
         }
-        self.process = process
-        return true
     }
 
     func didLaunch(pid: pid_t) {
-        let workItemToSchedule: DispatchWorkItem?
-        lock.lock()
-        launched = true
-        self.pid = pid
-        if cancelled && !exited {
-            process?.terminate()
-            workItemToSchedule = createKillWorkItemLocked()
-        } else {
-            workItemToSchedule = nil
-        }
-        lock.unlock()
-
-        if let workItemToSchedule {
-            scheduleKillWorkItem(workItemToSchedule)
+        lock.withLock {
+            launched = true
+            self.pid = pid
         }
     }
 
-    func cancel() {
-        let workItemToSchedule: DispatchWorkItem?
-        lock.lock()
-        cancelled = true
-        if launched && !exited {
-            process?.terminate()
-            workItemToSchedule = createKillWorkItemLocked()
-        } else {
-            workItemToSchedule = nil
+    func didFailToLaunch() {
+        let exitedProcess: Process? = lock.withLock {
+            exited = true
+            let current = process
+            process = nil
+            if !signaledExit {
+                signaledExit = true
+                exitSemaphore.signal()
+            }
+            return current
         }
-        lock.unlock()
-
-        if let workItemToSchedule {
-            scheduleKillWorkItem(workItemToSchedule)
-        }
+        exitedProcess?.terminationHandler = nil
     }
 
-    func terminateAndWaitForExit() {
-        let workItemToSchedule: DispatchWorkItem?
-        let shouldWait: Bool
-        lock.lock()
-        if launched && !exited {
-            process?.terminate()
-            workItemToSchedule = createKillWorkItemLocked()
-            shouldWait = true
-        } else {
-            workItemToSchedule = nil
-            shouldWait = false
+    func markExited(reason: Process.TerminationReason, status: Int32) {
+        let exitedProcess: Process? = lock.withLock {
+            guard !exited else { return nil }
+            exited = true
+            terminationReason = reason
+            terminationStatus = status
+            let current = process
+            process = nil
+            if !signaledExit {
+                signaledExit = true
+                exitSemaphore.signal()
+            }
+            return current
         }
-        lock.unlock()
+        exitedProcess?.terminationHandler = nil
+    }
 
-        if let workItemToSchedule {
-            scheduleKillWorkItem(workItemToSchedule)
+    func recordAndReadExit(fallbackProcess: Process) -> (reason: Process.TerminationReason, status: Int32) {
+        let (result, exitedProcess): ((Process.TerminationReason, Int32), Process?) = lock.withLock {
+            if !exited {
+                exited = true
+                terminationReason = fallbackProcess.terminationReason
+                terminationStatus = fallbackProcess.terminationStatus
+                let current = process
+                process = nil
+                if !signaledExit {
+                    signaledExit = true
+                    exitSemaphore.signal()
+                }
+                return ((terminationReason, terminationStatus), current)
+            }
+            return ((terminationReason, terminationStatus), nil)
         }
+        exitedProcess?.terminationHandler = nil
+        return result
+    }
+
+    func terminateAndWaitForExit() -> Bool {
+        let (processToTerminate, shouldWait): (Process?, Bool) = lock.withLock {
+            guard launched && !exited else {
+                return (nil, false)
+            }
+            let target: Process?
+            if !sentSIGTERM {
+                sentSIGTERM = true
+                target = process
+            } else {
+                target = nil
+            }
+            return (target, true)
+        }
+
+        processToTerminate?.terminate()
         guard shouldWait else {
-            return
+            return lock.withLock { exited }
         }
 
         let graceInterval = ProcessBridgeRunner.dispatchTimeInterval(from: killGrace)
         if exitSemaphore.wait(timeout: .now() + graceInterval) == .timedOut {
             escalateToSIGKILL()
-            _ = exitSemaphore.wait(timeout: .now() + .seconds(2))
+            if exitSemaphore.wait(timeout: .now() + ProcessBridgeRunner.cleanupReapTimeout) == .timedOut {
+                return lock.withLock { exited }
+            }
         }
-    }
-
-    func didFailToLaunch() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        markExitedLocked()
-        return cancelled
-    }
-
-    func markExited() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        markExitedLocked()
-        return cancelled
-    }
-
-    private func markExitedLocked() {
-        exited = true
-        process = nil
-        killWorkItem?.cancel()
-        killWorkItem = nil
-        if !signaledExit {
-            signaledExit = true
-            exitSemaphore.signal()
-        }
-    }
-
-    private func createKillWorkItemLocked() -> DispatchWorkItem? {
-        guard killWorkItem == nil else { return nil }
-        let item = DispatchWorkItem { [weak self] in
-            self?.escalateToSIGKILL()
-        }
-        killWorkItem = item
-        return item
-    }
-
-    private func scheduleKillWorkItem(_ item: DispatchWorkItem) {
-        let interval = ProcessBridgeRunner.dispatchTimeInterval(from: killGrace)
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(
-            deadline: .now() + interval,
-            execute: item
-        )
+        return lock.withLock { exited }
     }
 
     private func escalateToSIGKILL() {
-        lock.lock()
-        defer { lock.unlock() }
-        if !exited && launched && pid > 0 {
-            _ = kill(pid, SIGKILL)
+        let pidToKill: pid_t? = lock.withLock {
+            guard !exited && launched && pid > 0 && !sentSIGKILL else {
+                return nil
+            }
+            sentSIGKILL = true
+            return pid
+        }
+        if let pidToKill {
+            _ = kill(pidToKill, SIGKILL)
         }
     }
 }
 
+private final class RunProcessController: @unchecked Sendable {
+    private struct CompletionActions {
+        var sourceToResume: (any DispatchSourceRead)?
+        var sourceToCancel: (any DispatchSourceRead)?
+        var processToTerminate: Process?
+        var killWorkItemToSchedule: DispatchWorkItem?
+        var killWorkItemToCancel: DispatchWorkItem?
+        var cleanupWorkItemToSchedule: DispatchWorkItem?
+        var cleanupWorkItemToCancel: DispatchWorkItem?
+        var exitedProcessToClear: Process?
+        var continuationToResume: CheckedContinuation<Data, Error>?
+        var resumeResult: Result<Data, Error>?
+
+        func perform(on queue: DispatchQueue, killGraceInterval: DispatchTimeInterval) {
+            killWorkItemToCancel?.cancel()
+            cleanupWorkItemToCancel?.cancel()
+            exitedProcessToClear?.terminationHandler = nil
+            sourceToResume?.resume()
+            sourceToCancel?.cancel()
+            processToTerminate?.terminate()
+            if let killWorkItemToSchedule {
+                queue.asyncAfter(deadline: .now() + killGraceInterval, execute: killWorkItemToSchedule)
+            }
+            if let cleanupWorkItemToSchedule {
+                queue.asyncAfter(
+                    deadline: .now() + ProcessBridgeRunner.cleanupReapTimeout,
+                    execute: cleanupWorkItemToSchedule
+                )
+            }
+            if let continuationToResume, let resumeResult {
+                continuationToResume.resume(with: resumeResult)
+            }
+        }
+    }
+
+    private let lock = NSLock()
+    private let killGraceInterval: DispatchTimeInterval
+    private let ioQueue: DispatchQueue
+
+    private var launching = false
+    private var launched = false
+    private var exited = false
+    private var cancelled = false
+    private var cleanupTimedOut = false
+    private var sentSIGTERM = false
+    private var sentSIGKILL = false
+    private var pid: pid_t = 0
+    private var process: Process?
+    private var killWorkItem: DispatchWorkItem?
+    private var cleanupWorkItem: DispatchWorkItem?
+    private var eof = false
+    private var readError: Error?
+    private var readSource: (any DispatchSourceRead)?
+    private var buffer = Data()
+    private var resumed = false
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var terminationReason: Process.TerminationReason = .exit
+    private var terminationStatus: Int32 = -1
+
+    init(killGrace: Duration, ioQueue: DispatchQueue) {
+        self.killGraceInterval = ProcessBridgeRunner.dispatchTimeInterval(from: killGrace)
+        self.ioQueue = ioQueue
+    }
+
+    func start(
+        pythonExecutable: String,
+        arguments: [String],
+        continuation: CheckedContinuation<Data, Error>
+    ) {
+        let process = Process()
+        let stdoutPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [pythonExecutable] + arguments
+        process.standardOutput = stdoutPipe
+        process.terminationHandler = { [weak self] proc in
+            self?.markExited(reason: proc.terminationReason, status: proc.terminationStatus)
+        }
+
+        let preCancelled: Bool = lock.withLock {
+            self.continuation = continuation
+            if cancelled {
+                resumed = true
+                self.continuation = nil
+                return true
+            }
+            launching = true
+            self.process = process
+            return false
+        }
+        if preCancelled {
+            process.terminationHandler = nil
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            didFailToLaunch(error: error)
+            return
+        }
+
+        // Release parent's copy of the write end so EOF arrives when child and
+        // any descendants close stdout.
+        try? stdoutPipe.fileHandleForWriting.close()
+
+        let readSource: (any DispatchSourceRead)?
+        let setupError: Error?
+        let duplicatedFD = dup(stdoutPipe.fileHandleForReading.fileDescriptor)
+        let dupErr = errno
+        try? stdoutPipe.fileHandleForReading.close()
+
+        if duplicatedFD < 0 {
+            readSource = nil
+            setupError = Self.posixOrFailure(code: dupErr, context: "stdout dup failed")
+        } else {
+            let flags = fcntl(duplicatedFD, F_GETFL, 0)
+            let getFlagsErr = errno
+            if flags < 0 {
+                _ = close(duplicatedFD)
+                readSource = nil
+                setupError = Self.posixOrFailure(code: getFlagsErr, context: "stdout fcntl(F_GETFL) failed")
+            } else if fcntl(duplicatedFD, F_SETFL, flags | O_NONBLOCK) < 0 {
+                let setFlagsErr = errno
+                _ = close(duplicatedFD)
+                readSource = nil
+                setupError = Self.posixOrFailure(code: setFlagsErr, context: "stdout fcntl(F_SETFL) failed")
+            } else {
+                let source = DispatchSource.makeReadSource(fileDescriptor: duplicatedFD, queue: ioQueue)
+                source.setEventHandler { [weak self] in
+                    self?.handleReadEvent(fd: duplicatedFD)
+                }
+                source.setCancelHandler {
+                    _ = close(duplicatedFD)
+                }
+                readSource = source
+                setupError = nil
+            }
+        }
+
+        var actions = CompletionActions()
+        actions.sourceToResume = readSource
+        lock.withLock {
+            launching = false
+            launched = true
+            self.pid = process.processIdentifier
+            if let setupError {
+                if readError == nil {
+                    readError = setupError
+                }
+                eof = true
+            } else if let readSource {
+                self.readSource = readSource
+            }
+            if !exited && (cancelled || readError != nil) {
+                prepareEscalationLocked(into: &actions)
+            }
+            applyCompletionLocked(into: &actions)
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    func cancel() {
+        var actions = CompletionActions()
+        lock.withLock {
+            cancelled = true
+            if launched && !exited && !launching {
+                prepareEscalationLocked(into: &actions)
+            }
+            applyCompletionLocked(into: &actions)
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    private func didFailToLaunch(error: Error) {
+        var actions = CompletionActions()
+        lock.withLock {
+            launching = false
+            exited = true
+            actions.exitedProcessToClear = process
+            process = nil
+            cancelTimersLocked(into: &actions)
+            if !resumed, let cont = continuation {
+                resumed = true
+                continuation = nil
+                actions.continuationToResume = cont
+                actions.resumeResult = .failure(cancelled ? CancellationError() : error)
+            }
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    private func markExited(reason: Process.TerminationReason, status: Int32) {
+        var actions = CompletionActions()
+        lock.withLock {
+            guard !exited else { return }
+            exited = true
+            terminationReason = reason
+            terminationStatus = status
+            actions.exitedProcessToClear = process
+            process = nil
+            cancelTimersLocked(into: &actions)
+            applyCompletionLocked(into: &actions)
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    private func handleReadEvent(fd: Int32) {
+        var localChunk = [UInt8](repeating: 0, count: 65536)
+        var collected = Data()
+        var hitEOF = false
+        var readFailure: Error?
+        let discardBytes = lock.withLock { cancelled }
+        let maxReadsPerCallback = 16
+
+        for _ in 0..<maxReadsPerCallback {
+            let count = localChunk.withUnsafeMutableBytes { rawBuffer -> Int in
+                guard let baseAddress = rawBuffer.baseAddress else { return 0 }
+                return read(fd, baseAddress, rawBuffer.count)
+            }
+            if count > 0 {
+                if !discardBytes {
+                    collected.append(contentsOf: localChunk[0..<count])
+                }
+                continue
+            }
+            if count == 0 {
+                hitEOF = true
+                break
+            }
+            let err = errno
+            if err == EINTR {
+                continue
+            }
+            if err == EAGAIN || err == EWOULDBLOCK {
+                break
+            }
+            readFailure = Self.posixOrFailure(code: err, context: "stdout read failed")
+            break
+        }
+
+        var actions = CompletionActions()
+        lock.withLock {
+            if !collected.isEmpty && !cancelled {
+                buffer.append(collected)
+            }
+            if hitEOF {
+                eof = true
+                cancelReadSourceLocked(into: &actions)
+            }
+            if let readFailure {
+                if readError == nil {
+                    readError = readFailure
+                }
+                cancelReadSourceLocked(into: &actions)
+                if launched && !exited && !launching {
+                    prepareEscalationLocked(into: &actions)
+                }
+            }
+            applyCompletionLocked(into: &actions)
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    private func escalateToSIGKILL() {
+        var pidToKill: pid_t?
+        var actions = CompletionActions()
+        lock.withLock {
+            killWorkItem = nil
+            guard !exited && launched && pid > 0 && !sentSIGKILL else {
+                return
+            }
+            sentSIGKILL = true
+            pidToKill = pid
+            if cleanupWorkItem == nil && !cleanupTimedOut {
+                let item = DispatchWorkItem { [weak self] in
+                    self?.handleCleanupTimeout()
+                }
+                cleanupWorkItem = item
+                actions.cleanupWorkItemToSchedule = item
+            }
+        }
+        if let pidToKill {
+            _ = kill(pidToKill, SIGKILL)
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    private func handleCleanupTimeout() {
+        var actions = CompletionActions()
+        lock.withLock {
+            cleanupWorkItem = nil
+            guard !exited else { return }
+            cleanupTimedOut = true
+            applyCompletionLocked(into: &actions)
+        }
+        actions.perform(on: ioQueue, killGraceInterval: killGraceInterval)
+    }
+
+    private func prepareEscalationLocked(into actions: inout CompletionActions) {
+        if !sentSIGTERM {
+            sentSIGTERM = true
+            actions.processToTerminate = process
+        }
+        if killWorkItem == nil && !sentSIGKILL && !cleanupTimedOut {
+            let item = DispatchWorkItem { [weak self] in
+                self?.escalateToSIGKILL()
+            }
+            killWorkItem = item
+            actions.killWorkItemToSchedule = item
+        }
+    }
+
+    private func cancelTimersLocked(into actions: inout CompletionActions) {
+        if let item = killWorkItem {
+            killWorkItem = nil
+            actions.killWorkItemToCancel = item
+        }
+        if let item = cleanupWorkItem {
+            cleanupWorkItem = nil
+            actions.cleanupWorkItemToCancel = item
+        }
+    }
+
+    private func cancelReadSourceLocked(into actions: inout CompletionActions) {
+        if let source = readSource {
+            readSource = nil
+            if actions.sourceToCancel == nil {
+                actions.sourceToCancel = source
+            }
+        }
+    }
+
+    private func applyCompletionLocked(into actions: inout CompletionActions) {
+        guard !resumed, !launching, let cont = continuation else {
+            return
+        }
+
+        let result: Result<Data, Error>
+        if cancelled {
+            if !launched || exited || cleanupTimedOut {
+                result = .failure(CancellationError())
+            } else {
+                return
+            }
+        } else if let readError {
+            if exited || cleanupTimedOut {
+                result = .failure(readError)
+            } else {
+                return
+            }
+        } else if exited && eof {
+            if terminationReason == .exit && terminationStatus == 0 {
+                result = .success(buffer)
+            } else {
+                result = .failure(Failure("xiryu bridge failed"))
+            }
+        } else {
+            return
+        }
+
+        resumed = true
+        continuation = nil
+        buffer = Data()
+        cancelReadSourceLocked(into: &actions)
+        cancelTimersLocked(into: &actions)
+        actions.continuationToResume = cont
+        actions.resumeResult = result
+    }
+
+    private static func posixOrFailure(code: Int32, context: String) -> Error {
+        if let posixCode = POSIXErrorCode(rawValue: code) {
+            return POSIXError(posixCode)
+        }
+        return Failure("\(context): errno=\(code)")
+    }
+}
+
 final class ProcessBridgeRunner: BridgeRunner {
+    static let maxKillGraceSeconds: Int64 = 3600
+    static let cleanupReapTimeout: DispatchTimeInterval = .seconds(2)
+    private static let sharedIOQueue = DispatchQueue(label: "xiryu.bridge.io", qos: .userInitiated)
+
     private let killGrace: Duration
     private let pythonExecutable: String
 
     init(killGrace: Duration = .seconds(4), pythonExecutable: String? = nil) {
-        self.killGrace = killGrace
+        self.killGrace = Self.clampedKillGrace(killGrace)
         if let configured = pythonExecutable, !configured.isEmpty {
             self.pythonExecutable = configured
         } else {
@@ -214,47 +554,47 @@ final class ProcessBridgeRunner: BridgeRunner {
     }
 
     func list(arguments: [String]) throws -> Data {
-        let controller = ProcessController(killGrace: killGrace)
+        let controller = ListProcessController(killGrace: killGrace)
         let process = Process()
         let stdoutPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [pythonExecutable] + arguments
         process.standardOutput = stdoutPipe
-        process.standardError = FileHandle.standardError
-        process.terminationHandler = { _ in
-            _ = controller.markExited()
+        process.terminationHandler = { [weak controller] proc in
+            controller?.markExited(reason: proc.terminationReason, status: proc.terminationStatus)
         }
 
-        guard controller.prepareToLaunch(process) else {
-            process.terminationHandler = nil
-            throw CancellationError()
-        }
+        controller.prepareToLaunch(process)
         do {
             try process.run()
         } catch {
-            _ = controller.didFailToLaunch()
+            controller.didFailToLaunch()
             process.terminationHandler = nil
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
             throw error
         }
         controller.didLaunch(pid: process.processIdentifier)
+        try? stdoutPipe.fileHandleForWriting.close()
 
         let output: Data
         do {
             output = try stdoutPipe.fileHandleForReading.readToEnd() ?? Data()
         } catch {
-            controller.terminateAndWaitForExit()
-            if controller.hasExited {
+            let didExit = controller.terminateAndWaitForExit()
+            if didExit {
                 process.waitUntilExit()
+                process.terminationHandler = nil
             }
-            _ = controller.markExited()
-            process.terminationHandler = nil
+            try? stdoutPipe.fileHandleForReading.close()
             throw error
         }
+        try? stdoutPipe.fileHandleForReading.close()
         process.waitUntilExit()
-        _ = controller.markExited()
+        let exitInfo = controller.recordAndReadExit(fallbackProcess: process)
         process.terminationHandler = nil
 
-        guard process.terminationReason == .exit && process.terminationStatus == 0 else {
+        guard exitInfo.reason == .exit && exitInfo.status == 0 else {
             throw Failure("xiryu bridge failed")
         }
         return output
@@ -262,80 +602,20 @@ final class ProcessBridgeRunner: BridgeRunner {
 
     func run(arguments: [String]) async throws -> Data {
         try Task.checkCancellation()
-        let controller = ProcessController(killGrace: killGrace)
+        let controller = RunProcessController(
+            killGrace: killGrace,
+            ioQueue: Self.sharedIOQueue
+        )
         let python = pythonExecutable
         do {
             let data = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation {
                     (continuation: CheckedContinuation<Data, Error>) in
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        let process = Process()
-                        let stdoutPipe = Pipe()
-                        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                        process.arguments = [python] + arguments
-                        process.standardOutput = stdoutPipe
-                        process.standardError = FileHandle.standardError
-                        process.terminationHandler = { _ in
-                            _ = controller.markExited()
-                        }
-
-                        guard controller.prepareToLaunch(process) else {
-                            process.terminationHandler = nil
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
-
-                        do {
-                            try process.run()
-                        } catch {
-                            let wasCancelled = controller.didFailToLaunch()
-                            process.terminationHandler = nil
-                            if wasCancelled {
-                                continuation.resume(throwing: CancellationError())
-                            } else {
-                                continuation.resume(throwing: error)
-                            }
-                            return
-                        }
-
-                        controller.didLaunch(pid: process.processIdentifier)
-
-                        let readBox = ReadResultBox()
-                        let readDone = DispatchSemaphore(value: 0)
-                        let pipeBox = PipeBox(stdoutPipe)
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            do {
-                                let data = try pipeBox.pipe.fileHandleForReading.readToEnd() ?? Data()
-                                readBox.store(data: data, error: nil)
-                            } catch {
-                                readBox.store(data: Data(), error: error)
-                                controller.terminateAndWaitForExit()
-                            }
-                            readDone.signal()
-                        }
-
-                        process.waitUntilExit()
-                        let wasCancelled = controller.markExited()
-                        process.terminationHandler = nil
-
-                        if wasCancelled {
-                            _ = readDone.wait(timeout: .now() + .milliseconds(200))
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
-
-                        readDone.wait()
-                        let readResult = readBox.take()
-                        if let readError = readResult.error {
-                            continuation.resume(throwing: readError)
-                        } else if process.terminationReason == .exit &&
-                            process.terminationStatus == 0
-                        {
-                            continuation.resume(returning: readResult.data)
-                        } else {
-                            continuation.resume(throwing: Failure("xiryu bridge failed"))
-                        }
-                    }
+                    controller.start(
+                        pythonExecutable: python,
+                        arguments: arguments,
+                        continuation: continuation
+                    )
                 }
             } onCancel: {
                 controller.cancel()
@@ -352,21 +632,44 @@ final class ProcessBridgeRunner: BridgeRunner {
         }
     }
 
+    private static func clampedKillGrace(_ duration: Duration) -> Duration {
+        let components = duration.components
+        if components.seconds < 0 || (components.seconds == 0 && components.attoseconds <= 0) {
+            return .zero
+        }
+        if components.seconds >= maxKillGraceSeconds {
+            return .seconds(maxKillGraceSeconds)
+        }
+        if components.attoseconds < 0 {
+            let normalizedSeconds = components.seconds - 1
+            let normalizedAtto = components.attoseconds + 1_000_000_000_000_000_000
+            return Duration(secondsComponent: normalizedSeconds, attosecondsComponent: normalizedAtto)
+        }
+        return duration
+    }
+
     fileprivate static func dispatchTimeInterval(from duration: Duration) -> DispatchTimeInterval {
         let components = duration.components
         if components.seconds < 0 || (components.seconds == 0 && components.attoseconds <= 0) {
             return .nanoseconds(0)
         }
         let seconds = components.seconds
-        let nanos = components.attoseconds / 1_000_000_000
-        if seconds < Int64(Int.max / 1_000_000_000) {
-            let total = seconds * 1_000_000_000 + nanos
-            return .nanoseconds(Int(total))
+        if seconds >= maxKillGraceSeconds {
+            return .seconds(Int(maxKillGraceSeconds))
         }
-        if seconds >= Int64(Int.max) {
-            return .seconds(Int.max)
+        let nanosFromAtto = components.attoseconds / 1_000_000_000
+        let totalNanos = seconds * 1_000_000_000 + nanosFromAtto
+        if totalNanos <= 0 {
+            return .nanoseconds(0)
         }
-        return .seconds(Int(seconds))
+        let maxNanos = maxKillGraceSeconds * 1_000_000_000
+        if totalNanos >= maxNanos {
+            return .seconds(Int(maxKillGraceSeconds))
+        }
+        if totalNanos > Int64(Int.max) {
+            return .seconds(Int(totalNanos / 1_000_000_000))
+        }
+        return .nanoseconds(Int(totalNanos))
     }
 }
 
