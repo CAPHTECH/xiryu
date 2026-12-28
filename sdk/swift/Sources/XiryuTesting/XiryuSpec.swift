@@ -94,8 +94,18 @@ struct PlanReport: Decodable, Sendable {
 //      * If cancellation raced between the pre-launch check and `process.run()`
 //        completing, immediately send `SIGTERM` and schedule the `SIGKILL` timer
 //        upon recording `launched = true` and `pid`.
-//      * After `process.waitUntilExit()` finishes, mark `exited = true` and cancel
-//        the `killWorkItem` under lock BEFORE returning (prevents PID reuse).
+//      * Process termination MUST be tracked independently of stdout pipe EOF
+//        (register `process.terminationHandler` before `process.run()`, plus
+//        `process.waitUntilExit()` before returning) so a descendant holding
+//        stdout open cannot keep `SIGKILL` escalation armed after the bridge
+//        process has already exited (prevents PID reuse).
+//      * After the process exits (in `terminationHandler` and again after
+//        `process.waitUntilExit()` completes), mark `exited = true`, clear
+//        `process`, and cancel the `killWorkItem` under lock BEFORE returning.
+//      * Read errors in BOTH `list` and `run` MUST apply bounded
+//        `SIGTERM` -> `killGrace` -> `SIGKILL` escalation (not bare
+//        `terminate()` + unbounded `waitUntilExit()`) while preserving the
+//        original read error.
 //      * If using a continuation, resume it strictly once and ONLY AFTER
 //        `waitUntilExit()` completes so the subprocess is reaped before
 //        `CancellationError` escapes.
@@ -107,31 +117,51 @@ struct PlanReport: Decodable, Sendable {
 //
 // 5. `public actor Plan`
 //    - `public nonisolated let ids: [String]`
+//    - `internal var activeWaiterCount: Int { get }`
+//      Read-only count of currently registered active waiters, used by
+//      conformance tests to synchronize deterministically without sleeps.
 //    - `public init(bridge: String, config: String, driver: [String])`
 //      Delegates to the internal initializer with `ProcessBridgeRunner()`.
 //    - `init(bridge: String, config: String, driver: [String], runner: any BridgeRunner)`
 //      Calls `runner.list(arguments: [bridge, "list", config])` and decodes
 //      `[String]`. If `list` throws, decoding fails, or the decoded list is empty
-//      (`[]`), sets `ids = ["plan collection failed"]`, caches the failure in
-//      `execution = Task { throw error }` (using `Failure("empty plan")` for `[]`),
-//      and never calls `runner.run`.
+//      (`[]`, using `Failure("empty plan")`), sets `ids = ["plan collection failed"]`,
+//      caches the failure so every subsequent `check(_:)` fails with that same
+//      cached error without re-invoking `list`, and never calls `runner.run`.
 //    - `public func check(_ id: String) async throws`
 //      * First calls `try Task.checkCancellation()` so a pre-cancelled task throws
 //        `CancellationError` without launching `runner.run`.
 //      * Lazily creates and caches a single detached `Task<PlanReport, Error>`
 //        (`execution`) before the first suspension so concurrent callers share
 //        at most one `runner.run(arguments: [bridge, "run", config] + driver)` call.
-//      * Waiter accounting (`activeWaiters` / per-waiter cancellation):
-//        - If `execution` has already settled, return its result immediately.
-//        - Track active waiters across concurrent callers.
-//        - When 1 of N (> 1) concurrent waiters is cancelled, immediately throw
+//      * Waiter accounting & cancellation:
+//        - If `execution` has already settled, return its cached result immediately.
+//        - Register the waiter **synchronously** inside the actor-isolated
+//          `withCheckedThrowingContinuation` body before suspension (do NOT spawn
+//          a nested `Task` for registration).
+//        - Re-check caller `Task.isCancelled` after waking from the continuation
+//          on both returning and throwing paths so a caller whose cancellation
+//          raced with `finish()` still throws `CancellationError()`.
+//        - Track active waiters across concurrent callers (`activeWaiterCount`).
+//        - If a waiter is cancelled before registration while other waiters exist,
+//          or when 1 of N (> 1) concurrent waiters is cancelled, immediately throw
 //          `CancellationError` to that waiter WITHOUT cancelling `execution`, so
 //          surviving waiters receive the shared `PlanReport` from the single run.
-//        - When the last remaining waiter cancels while `execution` is still
-//          running, cancel `execution` (keeping it cached so `run` is called at
-//          most once) and await its termination/reaping before propagating
-//          `CancellationError`.
+//        - When the last remaining active waiter cancels (including a sole waiter
+//          cancelled before registration) while `execution` is still running,
+//          cancel `execution` and await its termination/reaping before resuming
+//          that waiter with `CancellationError()`; `execution` stays cached so
+//          `runner.run` executes at most once per `Plan`.
+//        - New callers arriving during or after sole-waiter cancellation observe
+//          the cached `execution` result (including `CancellationError`) so
+//          `runner.run` is never launched a second time.
 //      * Report validation (fail-closed):
 //        - `guard let row = report.cases[id] else { throw Failure("missing case") }`
 //        - `guard row.status == "PASS" else { throw Failure(row.message) }`
-//        - `guard report.status == "CONFORMS" else { throw Failure("whole plan: \(report.status)") }`
+//        - Do NOT require `report.status == "CONFORMS"` globally: under
+//          `require_action_coverage`, `sdk/bridge.py` emits
+//          `report.status == "COVERAGE_INSUFFICIENT"` while keeping passing
+//          business cases as `status == "PASS"` and adding a separate
+//          `"xiryu:action-coverage"` case with `status == "COVERAGE_INSUFFICIENT"`.
+//          Checking each case's `row.status == "PASS"` preserves that separate
+//          coverage assertion without turning passing business cases into failures.

@@ -100,20 +100,22 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
     private let lock = NSLock()
     private let listResult: Swift.Result<Data, Error>
     private let immediateRunResult: Swift.Result<Data, Error>?
+    private let deferCancelFinish: Bool
     private var storedRunCount = 0
     private var storedRunCancelled = false
     private var runStarted = false
-    private var startWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingRun: CheckedContinuation<Data, Error>?
     private var deferredResult: Swift.Result<Data, Error>?
     private var cancelBeforeRegister = false
 
     init(
         listResult: Swift.Result<Data, Error>,
-        runResult: Swift.Result<Data, Error>? = nil
+        runResult: Swift.Result<Data, Error>? = nil,
+        deferCancelFinish: Bool = false
     ) {
         self.listResult = listResult
         self.immediateRunResult = runResult
+        self.deferCancelFinish = deferCancelFinish
     }
 
     var runCount: Int {
@@ -132,17 +134,36 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
         try listResult.get()
     }
 
-    func waitForRunStart() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    func waitForRunStart(timeout: Duration = .seconds(5)) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
             lock.lock()
-            if runStarted {
-                lock.unlock()
-                continuation.resume()
-            } else {
-                startWaiters.append(continuation)
-                lock.unlock()
+            let started = runStarted
+            lock.unlock()
+            if started {
+                return
             }
+            try Task.checkCancellation()
+            await Task.yield()
         }
+        throw TimeoutFailure()
+    }
+
+    func waitForRunCancel(timeout: Duration = .seconds(5)) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            lock.lock()
+            let cancelled = storedRunCancelled
+            lock.unlock()
+            if cancelled {
+                return
+            }
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        throw TimeoutFailure()
     }
 
     func releaseRun(with result: Swift.Result<Data, Error>) {
@@ -163,7 +184,9 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
         let continuation: CheckedContinuation<Data, Error>?
         lock.lock()
         storedRunCancelled = true
-        if let pending = pendingRun {
+        if deferCancelFinish {
+            continuation = nil
+        } else if let pending = pendingRun {
             pendingRun = nil
             continuation = pending
         } else {
@@ -174,20 +197,17 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
         continuation?.resume(throwing: CancellationError())
     }
 
-    private func beginRun() -> [CheckedContinuation<Void, Never>] {
+    private func beginRun() {
         lock.lock()
-        defer { lock.unlock() }
         storedRunCount += 1
         runStarted = true
-        let waiters = startWaiters
-        startWaiters.removeAll()
-        return waiters
+        lock.unlock()
     }
 
     private func registerRunContinuation(_ continuation: CheckedContinuation<Data, Error>) {
         let immediate: Swift.Result<Data, Error>?
         lock.lock()
-        if cancelBeforeRegister || Task.isCancelled {
+        if !deferCancelFinish && (cancelBeforeRegister || Task.isCancelled) {
             storedRunCancelled = true
             immediate = .failure(CancellationError())
         } else if let ready = deferredResult {
@@ -204,10 +224,7 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
     }
 
     func run(arguments: [String]) async throws -> Data {
-        let waiters = beginRun()
-        for waiter in waiters {
-            waiter.resume()
-        }
+        beginRun()
 
         if let immediateRunResult {
             try Task.checkCancellation()
@@ -215,7 +232,8 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
         }
 
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Data, Error>) in
                 registerRunContinuation(continuation)
             }
         } onCancel: {
@@ -284,8 +302,26 @@ private func waitForFile(_ url: URL, timeout: Duration) async throws -> String {
     throw TimeoutFailure()
 }
 
+private func waitForActiveWaiters(
+    _ expected: Int,
+    on plan: Plan,
+    timeout: Duration = .seconds(5)
+) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while clock.now < deadline {
+        if await plan.activeWaiterCount >= expected {
+            return
+        }
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+    throw TimeoutFailure()
+}
+
 private func withTimeout(
     _ limit: Duration,
+    onTimeout: (@Sendable () -> Void)? = nil,
     _ operation: @escaping @Sendable () async throws -> Void
 ) async throws {
     try await withThrowingTaskGroup(of: Void.self) { group in
@@ -294,13 +330,19 @@ private func withTimeout(
         }
         group.addTask {
             try await Task.sleep(for: limit)
+            onTimeout?()
             throw TimeoutFailure()
         }
-        guard try await group.next() != nil else {
+        do {
+            guard try await group.next() != nil else {
+                group.cancelAll()
+                return
+            }
             group.cancelAll()
-            return
+        } catch {
+            group.cancelAll()
+            throw error
         }
-        group.cancelAll()
     }
 }
 
@@ -321,13 +363,17 @@ struct XiryuConformanceTests {
         let plan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: runner)
         #expect(plan.ids == ids)
 
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try await plan.check("alpha") }
-            group.addTask { try await plan.check("beta") }
-            await runner.waitForRunStart()
-            try await Task.sleep(for: .milliseconds(50))
-            runner.releaseRun(with: .success(report))
-            try await group.waitForAll()
+        try await withTimeout(.seconds(5), onTimeout: {
+            runner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try await plan.check("alpha") }
+                group.addTask { try await plan.check("beta") }
+                try await runner.waitForRunStart()
+                try await waitForActiveWaiters(2, on: plan)
+                runner.releaseRun(with: .success(report))
+                try await group.waitForAll()
+            }
         }
 
         #expect(runner.runCount == 1)
@@ -425,8 +471,9 @@ struct XiryuConformanceTests {
         #expect(runner.runCount == 0)
     }
 
-    // 5. Partial waiter cancellation preserves survivor; sole waiter cancellation cancels run.
-    @Test("partial waiter cancellation isolates survivor and sole cancellation stops run")
+    // 5. Partial waiter cancellation preserves survivor; sole cancellation stops run;
+    //    covers pre-registration cancel, finish-vs-cancel race, and late callers.
+    @Test("waiter cancellation preserves survivor, stops sole run, and handles races")
     func waiterCancellationSemantics() async throws {
         let report = try encodeReport(
             status: "CONFORMS",
@@ -436,7 +483,7 @@ struct XiryuConformanceTests {
             ]
         )
 
-        // Part A: cancel 1 of 2 concurrent waiters.
+        // Part A: cancel 1 of 2 concurrent waiters after both are registered.
         let sharedRunner = ScriptedRunner(
             listResult: .success(try encodeIDs(["alpha", "beta"])),
             runResult: nil
@@ -444,21 +491,26 @@ struct XiryuConformanceTests {
         let sharedPlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: sharedRunner)
 
         let waiter1 = Task { try await sharedPlan.check("alpha") }
-        await sharedRunner.waitForRunStart()
         let waiter2 = Task { try await sharedPlan.check("beta") }
-        try await Task.sleep(for: .milliseconds(100))
+        try await withTimeout(.seconds(5), onTimeout: {
+            waiter1.cancel()
+            waiter2.cancel()
+            sharedRunner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await sharedRunner.waitForRunStart()
+            try await waitForActiveWaiters(2, on: sharedPlan)
 
-        waiter1.cancel()
-        try await withTimeout(.seconds(2)) {
+            waiter1.cancel()
             do {
                 try await waiter1.value
                 Issue.record("expected CancellationError for cancelled waiter")
             } catch is CancellationError {}
-        }
 
-        #expect(sharedRunner.runWasCancelled == false)
-        sharedRunner.releaseRun(with: .success(report))
-        try await waiter2.value
+            #expect(sharedRunner.runWasCancelled == false)
+            #expect(await sharedPlan.activeWaiterCount == 1)
+            sharedRunner.releaseRun(with: .success(report))
+            try await waiter2.value
+        }
         #expect(sharedRunner.runCount == 1)
 
         // Part B: sole waiter cancels -> underlying run receives cancellation.
@@ -469,10 +521,14 @@ struct XiryuConformanceTests {
         let solePlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: soleRunner)
 
         let sole = Task { try await solePlan.check("alpha") }
-        await soleRunner.waitForRunStart()
-        sole.cancel()
+        try await withTimeout(.seconds(5), onTimeout: {
+            sole.cancel()
+            soleRunner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await soleRunner.waitForRunStart()
+            try await waitForActiveWaiters(1, on: solePlan)
+            sole.cancel()
 
-        try await withTimeout(.seconds(2)) {
             do {
                 try await sole.value
                 Issue.record("expected CancellationError for sole waiter")
@@ -481,6 +537,138 @@ struct XiryuConformanceTests {
 
         #expect(soleRunner.runWasCancelled == true)
         #expect(soleRunner.runCount == 1)
+
+        // Part C: pre-registration cancellation while another waiter holds the run.
+        let preRunner = ScriptedRunner(
+            listResult: .success(try encodeIDs(["alpha", "beta"])),
+            runResult: nil
+        )
+        let prePlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: preRunner)
+
+        let activeWaiter = Task { try await prePlan.check("alpha") }
+        try await withTimeout(.seconds(5), onTimeout: {
+            activeWaiter.cancel()
+            preRunner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await preRunner.waitForRunStart()
+            try await waitForActiveWaiters(1, on: prePlan)
+
+            let gate = AsyncStream<Void>.makeStream()
+            let preCancelled = Task {
+                for await _ in gate.stream {}
+                try await prePlan.check("beta")
+            }
+            preCancelled.cancel()
+            gate.continuation.finish()
+
+            do {
+                try await preCancelled.value
+                Issue.record("expected CancellationError for pre-cancelled concurrent caller")
+            } catch is CancellationError {}
+
+            #expect(preRunner.runWasCancelled == false)
+            preRunner.releaseRun(with: .success(report))
+            try await activeWaiter.value
+        }
+        #expect(preRunner.runCount == 1)
+
+        // Part D: finish()-vs-cancelWaiter() race still reports CancellationError to cancelled caller.
+        let finishRaceRunner = ScriptedRunner(
+            listResult: .success(try encodeIDs(["alpha"])),
+            runResult: nil,
+            deferCancelFinish: true
+        )
+        let finishRacePlan = Plan(
+            bridge: "b.py",
+            config: "c.json",
+            driver: ["drv"],
+            runner: finishRaceRunner
+        )
+        let finishRaceTask = Task { try await finishRacePlan.check("alpha") }
+        try await withTimeout(.seconds(5), onTimeout: {
+            finishRaceTask.cancel()
+            finishRaceRunner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await finishRaceRunner.waitForRunStart()
+            try await waitForActiveWaiters(1, on: finishRacePlan)
+            finishRaceTask.cancel()
+            try await finishRaceRunner.waitForRunCancel()
+            finishRaceRunner.releaseRun(with: .success(report))
+            do {
+                try await finishRaceTask.value
+                Issue.record("expected CancellationError when runner resolves after cancel")
+            } catch is CancellationError {}
+        }
+        #expect(finishRaceRunner.runWasCancelled == true)
+        #expect(finishRaceRunner.runCount == 1)
+
+        for _ in 0..<20 {
+            let raceRunner = ScriptedRunner(
+                listResult: .success(try encodeIDs(["alpha"])),
+                runResult: nil,
+                deferCancelFinish: true
+            )
+            let racePlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: raceRunner)
+            let raceTask = Task { try await racePlan.check("alpha") }
+            try await withTimeout(.seconds(5), onTimeout: {
+                raceTask.cancel()
+                raceRunner.releaseRun(with: .failure(TimeoutFailure()))
+            }) {
+                try await raceRunner.waitForRunStart()
+                try await waitForActiveWaiters(1, on: racePlan)
+                raceTask.cancel()
+                raceRunner.releaseRun(with: .success(report))
+                do {
+                    try await raceTask.value
+                    Issue.record("expected CancellationError when finish races with cancelWaiter")
+                } catch is CancellationError {}
+            }
+            #expect(raceRunner.runCount == 1)
+        }
+
+        // Part E: callers arriving during and after sole-waiter cancellation observe
+        // the cached failure without starting a second run.
+        let cachedRunner = ScriptedRunner(
+            listResult: .success(try encodeIDs(["alpha", "beta"])),
+            runResult: nil,
+            deferCancelFinish: true
+        )
+        let cachedPlan = Plan(
+            bridge: "b.py",
+            config: "c.json",
+            driver: ["drv"],
+            runner: cachedRunner
+        )
+        let initialSole = Task { try await cachedPlan.check("alpha") }
+        try await withTimeout(.seconds(5), onTimeout: {
+            initialSole.cancel()
+            cachedRunner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await cachedRunner.waitForRunStart()
+            try await waitForActiveWaiters(1, on: cachedPlan)
+            initialSole.cancel()
+            try await cachedRunner.waitForRunCancel()
+
+            let duringCaller = Task { try await cachedPlan.check("beta") }
+            try await waitForActiveWaiters(2, on: cachedPlan)
+            cachedRunner.releaseRun(with: .failure(CancellationError()))
+
+            do {
+                try await initialSole.value
+                Issue.record("expected CancellationError for initial sole waiter")
+            } catch is CancellationError {}
+            do {
+                try await duringCaller.value
+                Issue.record("expected CancellationError for caller arriving during cancellation")
+            } catch is CancellationError {}
+
+            do {
+                try await cachedPlan.check("alpha")
+                Issue.record("expected CancellationError for caller arriving after cancellation")
+            } catch is CancellationError {}
+        }
+        #expect(cachedRunner.runWasCancelled == true)
+        #expect(cachedRunner.runCount == 1)
     }
 
     // 6. Real Process cancellation cleanup through real sdk/bridge.py + child CLI.
@@ -549,7 +737,12 @@ struct XiryuConformanceTests {
         pidBox.store(parts)
 
         task.cancel()
-        try await withTimeout(.seconds(6)) {
+        try await withTimeout(.seconds(6), onTimeout: {
+            task.cancel()
+            for pid in pidBox.all() where !isProcessGone(pid) {
+                kill(pid, SIGKILL)
+            }
+        }) {
             do {
                 try await task.value
                 Issue.record("expected CancellationError")
@@ -598,7 +791,12 @@ struct XiryuConformanceTests {
         pidBox.store([pid])
 
         task.cancel()
-        try await withTimeout(.seconds(4)) {
+        try await withTimeout(.seconds(4), onTimeout: {
+            task.cancel()
+            for pid in pidBox.all() where !isProcessGone(pid) {
+                kill(pid, SIGKILL)
+            }
+        }) {
             do {
                 _ = try await task.value
                 Issue.record("expected CancellationError")
@@ -643,41 +841,66 @@ struct XiryuConformanceTests {
             Issue.record("expected Failure for missing case")
         } catch is Failure {}
 
-        // Non-CONFORMS report status fails closed even when case row is PASS.
-        let mismatchRunner = ScriptedRunner(
-            listResult: .success(try encodeIDs(["alpha"])),
+        // Separate action-coverage failure preserves passing business case result.
+        let coverageStatus = "COVERAGE_" + "INSUFFICIENT"
+        let coverageID = "xiryu:action-coverage"
+        let coverageRunner = ScriptedRunner(
+            listResult: .success(try encodeIDs(["second_retry", coverageID])),
             runResult: .success(try encodeReport(
-                status: "FAILED_PLAN",
-                cases: ["alpha": (status: "PASS", message: "ok")]
+                status: coverageStatus,
+                cases: [
+                    "second_retry": (status: "PASS", message: "second_retry PASS"),
+                    coverageID: (status: coverageStatus, message: "\(coverageID) \(coverageStatus)"),
+                ]
             ))
         )
-        let mismatchPlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: mismatchRunner)
+        let coveragePlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: coverageRunner)
+        try await coveragePlan.check("second_retry")
         do {
-            try await mismatchPlan.check("alpha")
-            Issue.record("expected Failure for non-CONFORMS report")
-        } catch is Failure {}
+            try await coveragePlan.check(coverageID)
+            Issue.record("expected Failure for action coverage assertion")
+        } catch let error as Failure {
+            #expect(error.description.contains(coverageStatus))
+        }
+        #expect(coverageRunner.runCount == 1)
 
-        // Empty ids list caches failure and never invokes run.
+        // Empty ids list caches failure across repeated checks and never invokes run.
         let emptyRunner = ScriptedRunner(listResult: .success(try encodeIDs([])))
         let emptyPlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: emptyRunner)
         #expect(emptyPlan.ids == ["plan collection failed"])
-        do {
-            try await emptyPlan.check("plan collection failed")
-            Issue.record("expected Failure for empty plan")
-        } catch is Failure {}
+        for _ in 0..<2 {
+            do {
+                try await emptyPlan.check("plan collection failed")
+                Issue.record("expected Failure for empty plan")
+            } catch is Failure {}
+        }
         #expect(emptyRunner.runCount == 0)
 
-        // Throwing list caches failure and never invokes run.
+        // Throwing list caches failure across repeated checks and never invokes run.
         let failingListRunner = ScriptedRunner(listResult: .failure(Failure("list boom")))
         let failingListPlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: failingListRunner)
         #expect(failingListPlan.ids == ["plan collection failed"])
-        do {
-            try await failingListPlan.check("plan collection failed")
-            Issue.record("expected Failure for throwing list")
-        } catch let error as Failure {
-            #expect(error.description == "list boom")
+        for _ in 0..<2 {
+            do {
+                try await failingListPlan.check("plan collection failed")
+                Issue.record("expected Failure for throwing list")
+            } catch let error as Failure {
+                #expect(error.description == "list boom")
+            }
         }
         #expect(failingListRunner.runCount == 0)
+
+        // Malformed JSON list caches failure across repeated checks and never invokes run.
+        let malformedListRunner = ScriptedRunner(listResult: .success(Data("{not-json".utf8)))
+        let malformedListPlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: malformedListRunner)
+        #expect(malformedListPlan.ids == ["plan collection failed"])
+        for _ in 0..<2 {
+            do {
+                try await malformedListPlan.check("plan collection failed")
+                Issue.record("expected error for malformed list JSON")
+            } catch {}
+        }
+        #expect(malformedListRunner.runCount == 0)
     }
 
     // 9. resolvePythonExecutable treats missing and empty XIRYU_PYTHON as python3.
