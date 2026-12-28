@@ -108,10 +108,12 @@ for controlled environment actions or parallel drivers.
 
 ## Case identification, host boundary, and filtering
 
-- **Reporting filters across all six languages:** pytest (`-k`), Vitest (`-t`),
-  Jest (`-t`), cargo test, and Go (`-run`) support reporting filters while still
-  executing the entire plan once a case starts. Swift Testing and JUnit 5 run the
-  whole parameterized suite when filtering by case ID (see
+- **Reporting filters across all six languages:** `selftest/sdk/matrix.py`
+  verifies individual case-ID filtering for pytest (`-k`), Vitest (`-t`),
+  Jest (`-t`), cargo test, and Go (`-run`) while checking that the entire plan
+  still executes once a case starts. Swift Testing and JUnit 5 are tested with
+  the whole parameterized suite; individual case-ID filtering remains unverified
+  on those two runners (see
   [`selftest/README.md`](../selftest/README.md#real-sdk-runners)). For `sdk/swift`,
   `swift test --filter PaymentTests` separates the payment suite from
   `XiryuTestingTests`.

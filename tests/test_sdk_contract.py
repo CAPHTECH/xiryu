@@ -129,3 +129,27 @@ serve(start, request, snapshot)
         output = bridge.normalize(["sample"], 1, report, ["count"])
         self.assertNotIn("secret", json.dumps(output))
         self.assertIn("step=4 retry count=1", output["cases"]["sample"]["message"])
+
+    def test_sigterm_during_startup_terminates_child(self):
+        import signal
+        from unittest.mock import MagicMock, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        child = MagicMock()
+        child.__enter__.return_value = child
+        child.__exit__.return_value = False
+        child.returncode = -signal.SIGTERM
+
+        def fake_popen(*_args, **_kwargs):
+            handler = signal.getsignal(signal.SIGTERM)
+            self.assertIsNot(handler, prev)
+            handler(signal.SIGTERM, None)
+            return child
+
+        with patch("bridge.subprocess.Popen", side_effect=fake_popen):
+            with self.assertRaises(TimeoutError):
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        child.terminate.assert_called_once()
+        child.communicate.assert_not_called()
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)

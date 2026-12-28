@@ -311,9 +311,10 @@ to check error paths too. It returns 0 when the expected positive and negative o
   Xcode displays them in Test Navigator and Test Report.
 - **Host boundary:** The Swift SDK relies on `Foundation.Process` (macOS/Linux host only); in-app
   execution on iOS simulators or physical devices is outside scope.
-- **Filtering across the six languages:** pytest, Vitest, Jest, cargo test, and Go support reporting
-  filters while still executing the whole plan once a case starts. Swift Testing and JUnit 5 run the
-  whole parameterized suite when filtering by case ID (see `selftest/README.md`).
+- **Filtering across the six languages:** `selftest/sdk/matrix.py` verifies individual case-ID
+  filtering for pytest, Vitest, Jest, cargo test, and Go (checking that the whole plan still runs
+  once a case starts). Swift Testing and JUnit 5 are tested with the whole parameterized suite;
+  individual case-ID filtering remains unverified on those two runners (see `selftest/README.md`).
 
 ## Self-tests and mutation checks
 

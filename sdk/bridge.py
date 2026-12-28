@@ -97,22 +97,32 @@ def run(config, ids, driver):
     timeout = config.get("timeout", 30)
     require(type(timeout) is int and 0 < timeout <= 3600, "expected timeout in 1..3600 seconds")
     cmd.extend(["--timeout", str(timeout)])
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-        def stop(*_):
+    child_box = [None]
+    pending_stop = [False]
+
+    def stop(*_):
+        pending_stop[0] = True
+        child = child_box[0]
+        if child is not None:
             child.terminate()
             try:
                 child.wait(3)
             except subprocess.TimeoutExpired:
                 child.kill()
             raise TimeoutError("runner timed out or was cancelled")
-        previous = signal.signal(signal.SIGTERM, stop)
-        try:
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            child_box[0] = child
+            if pending_stop[0]:
+                stop()
             try:
                 out, _ = child.communicate(timeout=timeout)
             except (subprocess.TimeoutExpired, KeyboardInterrupt):
                 stop()
-        finally:
-            signal.signal(signal.SIGTERM, previous)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     require(child.returncode in CODES.values(), f"CLI error (exit {child.returncode}), check installation and driver")
     return normalize(ids, child.returncode, json.loads(out), config.get("display", []),
                      config.get("require_action_coverage", False))
