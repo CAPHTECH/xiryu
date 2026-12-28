@@ -51,6 +51,32 @@ fn missing_exit_code_fails_closed_to_2() {
 }
 
 #[test]
+fn all_disabled_runs_check_only_with_not_requested() {
+    conformance::contract_all_disabled_runs_check_only_with_not_requested(&DefaultAuditEngine);
+}
+
+#[test]
+fn ambiguity_only_divergent_returns_ask_human_and_others_not_requested() {
+    conformance::contract_ambiguity_only_divergent_returns_ask_human_and_others_not_requested(
+        &DefaultAuditEngine,
+    );
+}
+
+#[test]
+fn enabled_stage_unexpected_not_executed_fails_closed_to_2() {
+    conformance::contract_enabled_stage_unexpected_not_executed_fails_closed_to_2(
+        &DefaultAuditEngine,
+    );
+}
+
+#[test]
+fn failing_check_marks_all_downstream_skipped_even_when_disabled() {
+    conformance::contract_failing_check_marks_all_downstream_skipped_even_when_disabled(
+        &DefaultAuditEngine,
+    );
+}
+
+#[test]
 fn json_schema_preserves_every_stage_disclosure() {
     conformance::contract_json_schema_preserves_every_stage_disclosure(&DefaultAuditEngine);
 }

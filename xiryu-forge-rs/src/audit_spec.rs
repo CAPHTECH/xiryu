@@ -42,27 +42,45 @@
 //!      normalized `failure.exit_code` (if `0`, fail closed to `2`), invoke `run_stage` **0**
 //!      times, and emit all 4 downstream stages as `executed: false` with explicit disclosure.
 //!
-//! - **`[Q4]` Short-circuit disclosure when `check` fails**:
-//!   When `check` exits non-zero (from `parse_once` error or `run_stage(Check, ...)` returning
-//!   non-zero `exit_code`), downstream stages (`capability`, `ambiguity`, `structure`, `meta`)
-//!   MUST NOT be invoked. Each downstream stage MUST still appear in `AuditReport::stages` with:
-//!   - `executed: false`
-//!   - `status: "SKIPPED"`
-//!   - `exit_code: None`
-//!   - `assurance: None`
-//!   - `detail`: non-empty explanation disclosing the skip due to `check` failing (MUST contain
-//!     both `"skipped"` and `"check"` case-insensitively)
-//!   - `scope`: non-empty string stating the stage was not executed
-//!   - `unmodeled`: non-empty string stating the stage remains unchecked
-//!   - `report: None`
-//!   When `check` exits `0`, ALL 4 downstream stages MUST run even if an earlier downstream
-//!   stage fails (e.g., `capability` returning `INCONCLUSIVE` does not skip `ambiguity`,
-//!   `structure`, or `meta`).
+//! - **`[Q4]` Opt-in downstream stages & short-circuit disclosure**:
+//!   All 4 downstream stages (`capability`, `ambiguity`, `structure`, `meta`) are explicitly
+//!   opt-in via [`AuditRequest`] flags (`run_capability`, `run_ambiguity`, `run_structure`,
+//!   `run_meta`, all `false` by `Default`).
+//!   - When `check` fails (from `parse_once` error or `run_stage(Check, ...)` returning
+//!     non-zero `exit_code`), downstream stages MUST NOT be invoked. Every downstream stage
+//!     (whether enabled or disabled) MUST appear in `AuditReport::stages` with:
+//!     - `executed: false`
+//!     - `status: "SKIPPED"` ([`SKIPPED_STATUS`]; supersedes `"NOT_REQUESTED"` when `check` fails)
+//!     - `exit_code: None`
+//!     - `assurance: None`
+//!     - `detail`: non-empty explanation disclosing the skip due to `check` failing (MUST contain
+//!       both `"skipped"` and `"check"` case-insensitively)
+//!     - `scope`: non-empty string stating the stage was not executed
+//!     - `unmodeled`: non-empty string stating the stage remains unchecked
+//!     - `report: None`
+//!   - When `check` exits `0`:
+//!     - Every **enabled** downstream stage MUST be invoked via `runner.run_stage` even if an
+//!       earlier enabled downstream stage fails (e.g., `capability` returning `INCONCLUSIVE` does
+//!       not skip enabled `ambiguity`, `structure`, or `meta`).
+//!     - Every **disabled** downstream stage MUST NOT be invoked, and MUST appear in
+//!       `AuditReport::stages` with:
+//!       - `executed: false`
+//!       - `status: "NOT_REQUESTED"` ([`NOT_REQUESTED_STATUS`])
+//!       - `exit_code: None`
+//!       - `assurance: None`
+//!       - `detail`: non-empty explanation disclosing it was not requested (MUST contain
+//!         `"not requested"` case-insensitively)
+//!       - `scope`: non-empty string stating the stage was not executed
+//!       - `unmodeled`: non-empty string stating the stage remains unchecked
+//!       - `report: None`
 //!
 //! - **`[Q5]` Max exit-code aggregation, top-level status & `next_action`**:
-//!   - Executed stages MUST have `exit_code: Some(code)`. A malformed result with
-//!     `executed: true, exit_code: None` or an unexpected `executed: false` for a stage that was
-//!     supposed to run fails closed to `exit_code: 2` (`"ERROR"`) so errors are never swallowed.
+//!   - Executed stages MUST have `exit_code: Some(code)`. In `aggregate_stages`, if `check` OR
+//!     any **enabled** downstream stage (when `check` exited `0`) unexpectedly reports
+//!     `executed: false` or `exit_code: None`, fail closed to `exit_code: 2` (`"ERROR"`) and
+//!     `next_action: FixModel` so errors are never swallowed.
+//!   - Disabled downstream stages reporting `executed: false` with `status: "NOT_REQUESTED"` and
+//!     `exit_code: None` (when `check` exited `0`) are valid and do NOT fail closed to `2`.
 //!   - `exit_code` is the maximum across all executed stages (never swallows `REJECTED`=4,
 //!     `INCONCLUSIVE`/`VACUOUS`=3, or `ERROR`/`SPEC ERROR`=2 beneath `VIOLATION`/`DIVERGENT`=1
 //!     or `PASS`=0). If no stage executed, default to `2`.
@@ -89,7 +107,9 @@
 //!   (object keyed in canonical order `check`, `capability`, `ambiguity`, `structure`, `meta`).
 //!   Every stage object preserves `executed`, `status`, `exit_code`, `assurance`, `scope`,
 //!   `unmodeled`, `detail`, and `report` verbatim. Top-level `scope` and `unmodeled` aggregate
-//!   all executed stage disclosures prefixed by `<stage>: ` and explicitly name any skipped stages.
+//!   all executed stage disclosures prefixed by `<stage>: ` and explicitly name every
+//!   non-executed stage (`SKIPPED` or `NOT_REQUESTED`) so callers never mistake unexecuted stages
+//!   for passed.
 //!
 //! - **`[Q7]` Grouped `xiryu --help` invariants**:
 //!   [`TOP_HELP_USAGE`] MUST be line 1 verbatim so `tests/test_cli_coverage.py`'s regex
@@ -254,6 +274,9 @@ pub const DEFAULT_TOP_HELP_GROUPS: [TopHelpGroup; 3] = [
 /// Status string used for downstream stages not executed due to `check` failure (`[Q4]`).
 pub const SKIPPED_STATUS: &str = "SKIPPED";
 
+/// Status string used for downstream stages not opted into when `check` passed (`[Q4]`).
+pub const NOT_REQUESTED_STATUS: &str = "NOT_REQUESTED";
+
 /// One entry in the documented Python delegation debt boundary (`[Q8]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DelegationDebtEntry {
@@ -408,6 +431,27 @@ pub struct AuditRequest {
     pub json: bool,
     pub json_out: Option<String>,
     pub evidence: bool,
+    /// Opt-in flag to run the `capability` stage after `check` passes (`[Q4]`).
+    pub run_capability: bool,
+    /// Opt-in flag to run the `ambiguity` stage after `check` passes (`[Q4]`).
+    pub run_ambiguity: bool,
+    /// Opt-in flag to run the `structure` stage after `check` passes (`[Q4]`).
+    pub run_structure: bool,
+    /// Opt-in flag to run the `meta` stage after `check` passes (`[Q4]`).
+    pub run_meta: bool,
+}
+
+impl AuditRequest {
+    /// Returns whether `stage` is enabled for execution (always `true` for `Check`).
+    pub const fn is_stage_enabled(&self, stage: AuditStageName) -> bool {
+        match stage {
+            AuditStageName::Check => true,
+            AuditStageName::Capability => self.run_capability,
+            AuditStageName::Ambiguity => self.run_ambiguity,
+            AuditStageName::Structure => self.run_structure,
+            AuditStageName::Meta => self.run_meta,
+        }
+    }
 }
 
 /// Opaque handle returned by [`AuditStageRunner::parse_once`] and shared with every stage (`[Q3]`).
@@ -599,6 +643,16 @@ pub mod conformance {
             specs: vec!["examples/infra/approval.xry".to_owned()],
             json: true,
             ..Default::default()
+        }
+    }
+
+    fn all_stages_request() -> AuditRequest {
+        AuditRequest {
+            run_capability: true,
+            run_ambiguity: true,
+            run_structure: true,
+            run_meta: true,
+            ..valid_request()
         }
     }
 
@@ -877,10 +931,11 @@ pub mod conformance {
         }
     }
 
-    /// Oracle `[Q2]`, `[Q3]`, `[Q5]`: all clean stages call `parse_once` exactly once, share
-    /// `parse_id == 1` across all 5 stages in canonical order, and yield `PASS` / exit 0 / `none`.
+    /// Oracle `[Q2]`, `[Q3]`, `[Q5]`: all clean enabled stages call `parse_once` exactly once,
+    /// share `parse_id == 1` across all 5 stages in canonical order, and yield `PASS` / exit 0 /
+    /// `none`.
     pub fn contract_all_clean_single_parse_and_next_action_none(engine: &dyn AuditEngine) {
-        let req = valid_request();
+        let req = all_stages_request();
         let mut runner = FakeRunner::all_ok();
         let report = engine.run_audit(&req, &mut runner).expect("audit should succeed");
 
@@ -900,12 +955,13 @@ pub mod conformance {
         assert!(report.stages.iter().all(|s| s.executed && s.exit_code == Some(0)));
     }
 
-    /// Oracle `[Q3]`, `[Q4]`, `[Q5]`: failing `check` short-circuits downstream stages, never
-    /// invokes them, and marks them `executed: false` with `SKIPPED` and explicit disclosure.
+    /// Oracle `[Q3]`, `[Q4]`, `[Q5]`: failing `check` with enabled downstream stages short-circuits
+    /// them, never invokes them, and marks them `executed: false` with `SKIPPED` and explicit
+    /// disclosure.
     pub fn contract_failing_check_short_circuits_with_explicit_disclosure(
         engine: &dyn AuditEngine,
     ) {
-        let req = valid_request();
+        let req = all_stages_request();
         for (status, code) in [
             ("VIOLATION", 1u8),
             ("SPEC ERROR", 2u8),
@@ -1002,7 +1058,7 @@ pub mod conformance {
     /// Oracle `[Q5]`: max exit-code aggregation never swallows `REJECTED` (4), `INCONCLUSIVE` /
     /// `VACUOUS` (3), or `ERROR` / `SPEC ERROR` (2) beneath lower exit codes.
     pub fn contract_max_exit_code_never_swallows_higher_severity(engine: &dyn AuditEngine) {
-        let req = valid_request();
+        let req = all_stages_request();
 
         // DIVERGENT (1) + INCONCLUSIVE (3) -> 3, INCONCLUSIVE, fix_model
         let mut r1 = FakeRunner::all_ok()
@@ -1079,7 +1135,7 @@ pub mod conformance {
     /// or higher failure maps to `ask_human`; `DIVERGENT` combined with `meta` `VIOLATION` maps
     /// to `fix_model`.
     pub fn contract_next_action_distinguishes_violation_and_divergent(engine: &dyn AuditEngine) {
-        let req = valid_request();
+        let req = all_stages_request();
 
         // Standalone ambiguity DIVERGENT -> ask_human
         let mut r_div = FakeRunner::all_ok().with_stage(fail_stage(
@@ -1127,7 +1183,7 @@ pub mod conformance {
 
     /// Oracle `[Q5]`: malformed executed stage with `exit_code: None` fails closed to exit `2`.
     pub fn contract_missing_exit_code_fails_closed_to_2(engine: &dyn AuditEngine) {
-        let req = valid_request();
+        let req = all_stages_request();
         let mut malformed = ok_stage(AuditStageName::Meta);
         malformed.exit_code = None;
         let mut runner = FakeRunner::all_ok().with_stage(malformed);
@@ -1137,11 +1193,172 @@ pub mod conformance {
         assert_eq!(report.next_action, AuditNextAction::FixModel);
     }
 
+    /// Oracle `[Q4]`, `[Q5]`, `[Q6]`: with all downstream opt-in flags `false`, only `check` runs;
+    /// exit code is `0` (`next_action: none`); all 4 downstream stages are `NOT_REQUESTED` with
+    /// explicit disclosure and listed in top-level `unmodeled`.
+    pub fn contract_all_disabled_runs_check_only_with_not_requested(engine: &dyn AuditEngine) {
+        let req = valid_request();
+        let mut runner = FakeRunner::all_ok();
+        let report = engine.run_audit(&req, &mut runner).expect("audit report");
+
+        assert_eq!(runner.parse_calls, 1);
+        assert_eq!(runner.stage_calls, vec![(AuditStageName::Check, 1)]);
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.status, "PASS");
+        assert_eq!(report.next_action, AuditNextAction::None);
+        assert_eq!(report.stages.len(), 5);
+        assert!(report.stages[0].executed);
+
+        for stage in &report.stages[1..] {
+            assert!(!stage.executed, "{} must be executed=false", stage.stage);
+            assert_eq!(stage.status, NOT_REQUESTED_STATUS);
+            assert_eq!(stage.exit_code, None);
+            assert_eq!(stage.assurance, None);
+            let detail_lc = stage.detail.to_ascii_lowercase();
+            assert!(
+                detail_lc.contains("not requested"),
+                "{} detail must disclose not requested: {}",
+                stage.stage,
+                stage.detail
+            );
+            assert!(!stage.scope.trim().is_empty());
+            assert!(!stage.unmodeled.trim().is_empty());
+            assert!(stage.report.is_none());
+            assert!(
+                report.unmodeled.contains(stage.stage.as_str()),
+                "top-level unmodeled must name {}: {}",
+                stage.stage,
+                report.unmodeled
+            );
+        }
+
+        let json = report.to_json();
+        let cap = json
+            .get("stages")
+            .and_then(|s| s.get("capability"))
+            .expect("capability entry required");
+        assert_eq!(cap.get("executed").and_then(Json::as_bool), Some(false));
+        assert_eq!(cap.get("status").and_then(Json::as_str), Some(NOT_REQUESTED_STATUS));
+        assert_eq!(cap.get("exit_code"), Some(&Json::Null));
+    }
+
+    /// Oracle `[Q4]`, `[Q5]`: enabling only `ambiguity` runs `check` + `ambiguity`; standalone
+    /// `DIVERGENT` (1) yields `ask_human` while the other 3 stages remain `NOT_REQUESTED` and
+    /// disclosed in top-level `unmodeled`.
+    pub fn contract_ambiguity_only_divergent_returns_ask_human_and_others_not_requested(
+        engine: &dyn AuditEngine,
+    ) {
+        let req = AuditRequest {
+            run_ambiguity: true,
+            ..valid_request()
+        };
+        let mut runner = FakeRunner::all_ok().with_stage(fail_stage(
+            AuditStageName::Ambiguity,
+            "DIVERGENT",
+            1,
+            "two divergent runs",
+        ));
+        let report = engine.run_audit(&req, &mut runner).expect("audit report");
+
+        assert_eq!(runner.parse_calls, 1);
+        assert_eq!(
+            runner.stage_calls,
+            vec![(AuditStageName::Check, 1), (AuditStageName::Ambiguity, 1)]
+        );
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(report.status, "DIVERGENT");
+        assert_eq!(report.next_action, AuditNextAction::AskHuman);
+
+        for stage_name in [
+            AuditStageName::Capability,
+            AuditStageName::Structure,
+            AuditStageName::Meta,
+        ] {
+            let entry = report
+                .stages
+                .iter()
+                .find(|s| s.stage == stage_name)
+                .expect("stage entry required");
+            assert!(!entry.executed);
+            assert_eq!(entry.status, NOT_REQUESTED_STATUS);
+            assert_eq!(entry.exit_code, None);
+            assert!(
+                report.unmodeled.contains(stage_name.as_str()),
+                "top-level unmodeled must name {stage_name}: {}",
+                report.unmodeled
+            );
+        }
+    }
+
+    /// Oracle `[Q5]`: an enabled downstream stage (or `check`) unexpectedly reporting
+    /// `executed: false` fails closed to exit `2` / `ERROR` / `fix_model`.
+    pub fn contract_enabled_stage_unexpected_not_executed_fails_closed_to_2(
+        engine: &dyn AuditEngine,
+    ) {
+        let req = AuditRequest {
+            run_meta: true,
+            ..valid_request()
+        };
+        let mut unexpected_skip = ok_stage(AuditStageName::Meta);
+        unexpected_skip.executed = false;
+        unexpected_skip.status = NOT_REQUESTED_STATUS.to_owned();
+        unexpected_skip.exit_code = None;
+        let mut runner = FakeRunner::all_ok().with_stage(unexpected_skip);
+        let report = engine.run_audit(&req, &mut runner).expect("audit report");
+        assert_eq!(report.exit_code, 2);
+        assert_eq!(report.status, "ERROR");
+        assert_eq!(report.next_action, AuditNextAction::FixModel);
+
+        // `check` itself unexpectedly reporting `executed: false` also fails closed to 2.
+        let mut bad_check = ok_stage(AuditStageName::Check);
+        bad_check.executed = false;
+        bad_check.status = SKIPPED_STATUS.to_owned();
+        bad_check.exit_code = None;
+        let mut runner2 = FakeRunner::all_ok().with_stage(bad_check);
+        let report2 = engine.run_audit(&valid_request(), &mut runner2).expect("audit report");
+        assert_eq!(report2.exit_code, 2);
+        assert_eq!(report2.status, "ERROR");
+        assert_eq!(report2.next_action, AuditNextAction::FixModel);
+    }
+
+    /// Oracle `[Q4]`: when `check` fails, ALL 4 downstream stages are marked `SKIPPED` (never
+    /// `NOT_REQUESTED`), whether disabled or partially enabled.
+    pub fn contract_failing_check_marks_all_downstream_skipped_even_when_disabled(
+        engine: &dyn AuditEngine,
+    ) {
+        for req in [
+            valid_request(),
+            AuditRequest {
+                run_ambiguity: true,
+                run_meta: true,
+                ..valid_request()
+            },
+        ] {
+            let mut runner = FakeRunner::all_ok().with_stage(fail_stage(
+                AuditStageName::Check,
+                "VIOLATION",
+                1,
+                "safety violated",
+            ));
+            let report = engine.run_audit(&req, &mut runner).expect("audit report");
+            assert_eq!(runner.stage_calls, vec![(AuditStageName::Check, 1)]);
+            assert_eq!(report.exit_code, 1);
+            assert_eq!(report.status, "VIOLATION");
+            assert_eq!(report.next_action, AuditNextAction::FixModel);
+            for stage in &report.stages[1..] {
+                assert!(!stage.executed);
+                assert_eq!(stage.status, SKIPPED_STATUS);
+                assert_eq!(stage.exit_code, None);
+                assert!(report.unmodeled.contains(stage.stage.as_str()));
+            }
+        }
+    }
+
     /// Oracle `[Q6]`: `xiryu-audit/v1` JSON serialization preserves exact schema version,
     /// canonical stage keys, and every stage's `assurance`, `scope`, `unmodeled`, `detail`,
     /// and `report` verbatim.
     pub fn contract_json_schema_preserves_every_stage_disclosure(engine: &dyn AuditEngine) {
-        let mut req = valid_request();
+        let mut req = all_stages_request();
         req.domain = Some("approval_flow".to_owned());
         let mut runner = FakeRunner::all_ok();
         let report = engine.run_audit(&req, &mut runner).expect("audit report");
