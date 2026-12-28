@@ -57,54 +57,44 @@ private final class ListProcessController: @unchecked Sendable {
     }
 
     func didFailToLaunch() {
-        let exitedProcess: Process? = lock.withLock {
+        lock.withLock {
             exited = true
-            let current = process
             process = nil
             if !signaledExit {
                 signaledExit = true
                 exitSemaphore.signal()
             }
-            return current
         }
-        exitedProcess?.terminationHandler = nil
     }
 
     func markExited(reason: Process.TerminationReason, status: Int32) {
-        let exitedProcess: Process? = lock.withLock {
-            guard !exited else { return nil }
+        lock.withLock {
+            guard !exited else { return }
             exited = true
             terminationReason = reason
             terminationStatus = status
-            let current = process
             process = nil
             if !signaledExit {
                 signaledExit = true
                 exitSemaphore.signal()
             }
-            return current
         }
-        exitedProcess?.terminationHandler = nil
     }
 
     func recordAndReadExit(fallbackProcess: Process) -> (reason: Process.TerminationReason, status: Int32) {
-        let (result, exitedProcess): ((Process.TerminationReason, Int32), Process?) = lock.withLock {
+        lock.withLock {
             if !exited {
                 exited = true
                 terminationReason = fallbackProcess.terminationReason
                 terminationStatus = fallbackProcess.terminationStatus
-                let current = process
                 process = nil
                 if !signaledExit {
                     signaledExit = true
                     exitSemaphore.signal()
                 }
-                return ((terminationReason, terminationStatus), current)
             }
-            return ((terminationReason, terminationStatus), nil)
+            return (terminationReason, terminationStatus)
         }
-        exitedProcess?.terminationHandler = nil
-        return result
     }
 
     func terminateAndWaitForExit() -> Bool {
@@ -160,14 +150,12 @@ private final class RunProcessController: @unchecked Sendable {
         var killWorkItemToCancel: DispatchWorkItem?
         var cleanupWorkItemToSchedule: DispatchWorkItem?
         var cleanupWorkItemToCancel: DispatchWorkItem?
-        var exitedProcessToClear: Process?
         var continuationToResume: CheckedContinuation<Data, Error>?
         var resumeResult: Result<Data, Error>?
 
         func perform(on queue: DispatchQueue, killGraceInterval: DispatchTimeInterval) {
             killWorkItemToCancel?.cancel()
             cleanupWorkItemToCancel?.cancel()
-            exitedProcessToClear?.terminationHandler = nil
             sourceToResume?.resume()
             sourceToCancel?.cancel()
             processToTerminate?.terminate()
@@ -335,7 +323,6 @@ private final class RunProcessController: @unchecked Sendable {
         lock.withLock {
             launching = false
             exited = true
-            actions.exitedProcessToClear = process
             process = nil
             cancelTimersLocked(into: &actions)
             if !resumed, let cont = continuation {
@@ -355,7 +342,6 @@ private final class RunProcessController: @unchecked Sendable {
             exited = true
             terminationReason = reason
             terminationStatus = status
-            actions.exitedProcessToClear = process
             process = nil
             cancelTimersLocked(into: &actions)
             applyCompletionLocked(into: &actions)
@@ -584,7 +570,6 @@ final class ProcessBridgeRunner: BridgeRunner {
             let didExit = controller.terminateAndWaitForExit()
             if didExit {
                 process.waitUntilExit()
-                process.terminationHandler = nil
             }
             try? stdoutPipe.fileHandleForReading.close()
             throw error
@@ -592,7 +577,6 @@ final class ProcessBridgeRunner: BridgeRunner {
         try? stdoutPipe.fileHandleForReading.close()
         process.waitUntilExit()
         let exitInfo = controller.recordAndReadExit(fallbackProcess: process)
-        process.terminationHandler = nil
 
         guard exitInfo.reason == .exit && exitInfo.status == 0 else {
             throw Failure("xiryu bridge failed")
@@ -633,26 +617,12 @@ final class ProcessBridgeRunner: BridgeRunner {
     }
 
     private static func clampedKillGrace(_ duration: Duration) -> Duration {
-        let components = duration.components
-        if components.seconds < 0 || (components.seconds == 0 && components.attoseconds <= 0) {
-            return .zero
-        }
-        if components.seconds >= maxKillGraceSeconds {
-            return .seconds(maxKillGraceSeconds)
-        }
-        if components.attoseconds < 0 {
-            let normalizedSeconds = components.seconds - 1
-            let normalizedAtto = components.attoseconds + 1_000_000_000_000_000_000
-            return Duration(secondsComponent: normalizedSeconds, attosecondsComponent: normalizedAtto)
-        }
-        return duration
+        min(max(duration, .zero), .seconds(maxKillGraceSeconds))
     }
 
     fileprivate static func dispatchTimeInterval(from duration: Duration) -> DispatchTimeInterval {
-        let components = duration.components
-        if components.seconds < 0 || (components.seconds == 0 && components.attoseconds <= 0) {
-            return .nanoseconds(0)
-        }
+        let clamped = clampedKillGrace(duration)
+        let components = clamped.components
         let seconds = components.seconds
         if seconds >= maxKillGraceSeconds {
             return .seconds(Int(maxKillGraceSeconds))
