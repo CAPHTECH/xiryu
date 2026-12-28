@@ -64,6 +64,7 @@ enum LoadedDomain {
         decl: DeclarativeSpec,
     },
     FrontendTier1 {
+        _compiled: crate::frontend_plugin_stdio::CompiledTier1Files,
         schema_source: String,
         schema: DeclarativeSchema,
         decl: DeclarativeSpec,
@@ -629,16 +630,30 @@ impl<'a> HostAuditRunner<'a> {
             .and_then(Json::as_array)
             .is_some_and(|arr| {
                 arr.iter().any(|m| {
-                    m.get("status")
-                        .and_then(Json::as_str)
-                        .is_some_and(|s| s == "REJECTED")
+                    m.get("status").and_then(Json::as_str) == Some("REJECTED")
+                        || m.get("raw_status").and_then(Json::as_str) == Some("REJECTED")
                 })
             })
-            || logs.is_some_and(|arr| {
-                arr.iter()
-                    .filter_map(Json::as_str)
-                    .any(|line| line.contains("REJECTED"))
-            });
+            || resp
+                .get("json_report")
+                .and_then(|j| j.get("property_strengthening"))
+                .and_then(Json::as_array)
+                .is_some_and(|arr| {
+                    arr.iter().any(|m| {
+                        m.get("status").and_then(Json::as_str) == Some("REJECTED")
+                            || m.get("raw_status").and_then(Json::as_str) == Some("REJECTED")
+                    })
+                })
+            || resp
+                .get("json_report")
+                .and_then(|j| j.get("liveness_support"))
+                .and_then(Json::as_array)
+                .is_some_and(|arr| {
+                    arr.iter().any(|m| {
+                        m.get("status").and_then(Json::as_str) == Some("REJECTED")
+                            || m.get("raw_status").and_then(Json::as_str) == Some("REJECTED")
+                    })
+                });
         let detail = logs
             .and_then(|arr| arr.iter().rev().filter_map(Json::as_str).next())
             .unwrap_or("")
@@ -690,7 +705,7 @@ impl<'a> HostAuditRunner<'a> {
                     status,
                     exit_code: Some(code),
                     assurance: Some("mutation sensitivity audit over core .xry".to_owned()),
-                    scope: "synthesized single-edit mutants checked against declared properties (re-parses mutated clones of in-memory source; no extra disk read)"
+                    scope: "synthesized single-edit mutants checked against declared properties (re-parses mutated clones of in-memory primary source; includes/schemas may still be resolved from disk)"
                         .to_owned(),
                     unmodeled:
                         "higher-order mutants, missing requirements, and unmodeled implementation code"
@@ -775,7 +790,7 @@ impl<'a> HostAuditRunner<'a> {
                     status,
                     exit_code: Some(code),
                     assurance: Some("1-step DRAT TV + declarative mutation sensitivity audit".to_owned()),
-                    scope: "synthesized single-edit declarative mutants checked against declared properties (re-parses mutated clones of in-memory source; no extra disk read)"
+                    scope: "synthesized single-edit declarative mutants checked against declared properties (re-parses mutated clones of in-memory primary source; includes/schemas may still be resolved from disk)"
                         .to_owned(),
                     unmodeled,
                     detail,
@@ -823,7 +838,7 @@ impl<'a> HostAuditRunner<'a> {
                         domain_name,
                         crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
                     )),
-                    scope: "mutation sensitivity audit over verified native domain (re-parses mutated clones of in-memory source; no extra disk read)".to_owned(),
+                    scope: "mutation sensitivity audit over verified native domain (re-parses mutated clones of in-memory primary source; includes/schemas may still be resolved from disk)".to_owned(),
                     unmodeled: crate::verified_domain_registry::tier2_unmodeled_line(
                         "higher-order mutants and missing requirements",
                         domain_name,
@@ -862,7 +877,7 @@ impl<'a> HostAuditRunner<'a> {
                         domain_name,
                         crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
                     )),
-                    scope: "mutation sensitivity audit over lowered Tier 2 plugin .xry (re-parses mutated clones of in-memory .xry; no extra disk read)".to_owned(),
+                    scope: "mutation sensitivity audit over lowered Tier 2 plugin .xry (re-parses mutated clones of in-memory .xry; includes/schemas may still be resolved from disk)".to_owned(),
                     unmodeled: crate::verified_domain_registry::tier2_unmodeled_line(
                         "higher-order mutants and missing requirements",
                         domain_name,
@@ -973,20 +988,22 @@ impl AuditStageRunner for HostAuditRunner<'_> {
                         source_name.as_deref(),
                     )
                     .unwrap_or_default();
-                    origins.push(compiled.result.origin);
+                    origins.push(compiled.result.origin.clone());
                     origins.sort();
                     origins.dedup();
                     let tv_sum = tv.summary();
+                    let dsl_text = compiled.result.dsl_text.clone();
                     (
                         xry,
                         spec,
                         sem,
                         Some(tv_sum),
                         LoadedDomain::FrontendTier1 {
+                            _compiled: compiled,
                             schema_source,
                             schema,
                             decl,
-                            dsl_text: compiled.result.dsl_text,
+                            dsl_text,
                             frontend_origins: origins,
                         },
                     )
@@ -1347,6 +1364,18 @@ pub(super) fn cmd_check_audit(
         )
         .print_and_exit();
     }
+    if opts.strict && opts.run_meta && !opts.run_structure {
+        if let Some(mp) = frontend_plugin {
+            if let Ok(crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. }) =
+                crate::frontend_plugin_stdio::load_manifest(mp)
+            {
+                return CliErr::msg(
+                    "check --audit --audit-strict with --audit-meta is not supported for Tier 2 frontend plugins (pass --audit-structure for strict structural checks)",
+                )
+                .print_and_exit();
+            }
+        }
+    }
     if opts.reference_memory.is_some() {
         eprintln!(
             "[domain] Note: --reference-memory is ignored for in-process declarative explicit search"
@@ -1432,4 +1461,57 @@ pub(super) fn cmd_check_audit(
     }
 
     ExitCode::from(report.exit_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_xry_meta_outcome_uses_structured_status_not_filename_substring() {
+        let misleading = Json::Object(vec![
+            ("ok".to_owned(), Json::Bool(true)),
+            (
+                "logs".to_owned(),
+                Json::Array(vec![
+                    Json::Str("[meta] Base spec: VERIFIED".to_owned()),
+                    Json::Str("[meta] Spec: /tmp/REJECTED.xry".to_owned()),
+                    Json::Str("[meta] Summary: all caught".to_owned()),
+                ]),
+            ),
+            (
+                "json_report".to_owned(),
+                Json::Object(vec![
+                    ("base_status".to_owned(), Json::Str("VERIFIED".to_owned())),
+                    ("weakening_mutants".to_owned(), Json::Array(vec![])),
+                ]),
+            ),
+        ]);
+        let (code, status, _) = HostAuditRunner::classify_xry_meta_outcome(&misleading);
+        assert_eq!((code, status.as_str()), (0, "PASS"));
+
+        let rejected = Json::Object(vec![
+            ("ok".to_owned(), Json::Bool(false)),
+            (
+                "logs".to_owned(),
+                Json::Array(vec![Json::Str("[meta] Base spec: VERIFIED".to_owned())]),
+            ),
+            (
+                "json_report".to_owned(),
+                Json::Object(vec![
+                    ("base_status".to_owned(), Json::Str("VERIFIED".to_owned())),
+                    (
+                        "weakening_mutants".to_owned(),
+                        Json::Array(vec![Json::Object(vec![
+                            ("label".to_owned(), Json::Str("m1".to_owned())),
+                            ("status".to_owned(), Json::Str("UNDECIDED".to_owned())),
+                            ("raw_status".to_owned(), Json::Str("REJECTED".to_owned())),
+                        ])]),
+                    ),
+                ]),
+            ),
+        ]);
+        let (rcode, rstatus, _) = HostAuditRunner::classify_xry_meta_outcome(&rejected);
+        assert_eq!((rcode, rstatus.as_str()), (4, "REJECTED"));
+    }
 }

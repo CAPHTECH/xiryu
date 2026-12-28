@@ -415,6 +415,7 @@ fn check_audit_refuses_json_out_overwrite_of_inputs() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+
 #[test]
 fn check_audit_accepts_native_verified_domain_sql_migration() {
     if !require_solver() {
@@ -485,7 +486,7 @@ fn check_audit_actor_expanded_input_actions_and_json_plus_json_out() {
         "--audit-observe",
         "read_done",
         "--audit-input-actions",
-        "run_readonly by llm_agent",
+        "run_readonly",
         "--domain",
         "workflow",
         "examples/agent_ops/tool_approval_safe.dsl",
@@ -533,4 +534,81 @@ fn check_audit_rejects_m3_and_m5_unsupported_flag_combinations() {
         );
     }
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn check_audit_misleading_rejected_filename_does_not_trigger_exit_4() {
+    if !require_solver() {
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("xiryu-audit-rejname-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("temp dir");
+    let spec_path = tmp.join("REJECTED.xry");
+    std::fs::write(
+        &spec_path,
+        "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n",
+    )
+    .expect("write REJECTED.xry");
+    let sp = spec_path.to_string_lossy().into_owned();
+    let (code, stdout, stderr) = run_xiryu(&["check", "--audit", "--json", "--audit-meta", &sp]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_ne!(code, 4, "filename REJECTED.xry must not trigger fake kernel rejection: {stdout}\n{stderr}");
+    let doc = parse_json(&stdout).expect("valid audit JSON");
+    assert_eq!(
+        doc.get("stages")
+            .and_then(|s| s.get("meta"))
+            .and_then(|m| m.get("status"))
+            .and_then(Json::as_str)
+            .map(|s| s != "REJECTED"),
+        Some(true),
+        "meta status must not be REJECTED for REJECTED.xry: {stdout}"
+    );
+}
+
+#[test]
+fn check_audit_refuses_schema_overwrite_and_tier2_plugin_strict_meta() {
+    let tmp = std::env::temp_dir().join(format!("xiryu-audit-r3-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("temp dir");
+    let schema_path = tmp.join("dom.toml");
+    let orig_schema = "[domain]\nname = \"tiny\"\nextends = \"workflow\"\n";
+    let spec_path = tmp.join("s.dsl");
+    std::fs::write(&schema_path, orig_schema).expect("write schema");
+    std::fs::write(
+        &spec_path,
+        "mode induction\nhorizon 1\nstates a\ninitial a\nroles u\ntransition go: a -> a by u\nforbid false\n",
+    )
+    .expect("write spec");
+    let dp = schema_path.to_string_lossy().into_owned();
+    let sp = spec_path.to_string_lossy().into_owned();
+    let (c_ov, _, e_ov) = run_xiryu(&[
+        "check", "--audit", "--domain", &dp, "--json-out", &dp, &sp,
+    ]);
+    assert_eq!(c_ov, 2, "{e_ov}");
+    assert_eq!(std::fs::read_to_string(&schema_path).unwrap(), orig_schema);
+
+    // Tier 2 frontend plugin manifest with `--audit-strict --audit-meta` must exit 2.
+    let manifest_path = tmp.join("plugin.toml");
+    std::fs::write(
+        &manifest_path,
+        "\
+protocol = \"xiryu-frontend/v1\"
+mode = \"tier2\"
+domain = \"fake_tier2\"
+translator = [\"true\"]
+reference = [\"false\"]
+",
+    )
+    .expect("write tier2 manifest");
+    let mp = manifest_path.to_string_lossy().into_owned();
+    let (c_t2, _, e_t2) = run_xiryu(&[
+        "check",
+        "--audit",
+        "--frontend-plugin",
+        &mp,
+        "--audit-strict",
+        "--audit-meta",
+        &sp,
+    ]);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(c_t2, 2, "{e_t2}");
 }
