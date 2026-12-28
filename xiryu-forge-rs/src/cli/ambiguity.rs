@@ -2179,6 +2179,305 @@ pub(super) fn cmd_ambiguity_with_registry(
     }
 }
 
+/// Result returned to `xiryu check --audit` when reusing an already-validated model.
+pub(super) struct AuditAmbiguityOutput {
+    pub(super) exit_code: u8,
+    pub(super) status: String,
+    pub(super) assurance: Option<String>,
+    pub(super) scope: String,
+    pub(super) unmodeled: String,
+    pub(super) detail: String,
+    pub(super) report: Json,
+}
+
+/// Run observational divergence search against an already-parsed, lowered, and 1-step-TV-validated
+/// model (zero re-parsing, zero re-TV).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_for_audit(
+    spec: Spec,
+    domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
+    mut sem: BSemantics,
+    observe: &[String],
+    input_actions: &[String],
+    tier2_domain: Option<&str>,
+    tier1_origins: &[String],
+) -> Result<AuditAmbiguityOutput, CliErr> {
+    if !matches!(spec.mode, Mode::Bmc | Mode::Induction)
+        || !spec.eventuallies.is_empty()
+        || !spec.always_eventuallies.is_empty()
+        || !spec.justices.is_empty()
+        || !spec.compassions.is_empty()
+    {
+        return Err(CliErr::msg(
+            "ambiguity currently supports finite-length safety models (`mode bmc` or `mode induction`) only; liveness and fairness requirements are not supported",
+        ));
+    }
+
+    let var_names = if let Some((decl, _)) = &domain {
+        let stutter_names: HashSet<&str> = decl
+            .actions
+            .iter()
+            .filter(|a| a.is_stutter)
+            .map(|a| a.xry_name.as_str())
+            .collect();
+        sem.transitions
+            .retain(|t| !stutter_names.contains(t.name.as_str()));
+        if spec
+            .decls
+            .iter()
+            .map(|v| &v.name)
+            .ne(sem.vars.iter().map(|v| &v.name))
+        {
+            return Err(CliErr::msg("ambiguous state correspondence"));
+        }
+        check_aliases(
+            "action",
+            sem.transitions
+                .iter()
+                .map(|t| [t.label.clone(), t.name.clone()]),
+        )?;
+        let eff_decls = decl.effective_decls();
+        check_aliases(
+            "variable",
+            eff_decls.iter().map(|v| {
+                [
+                    decl_expr::display_name(v),
+                    v.domain_name.clone(),
+                    v.xry_name.clone(),
+                ]
+            }),
+        )?;
+        for v in &eff_decls {
+            if let (VarValues::Strings(labels), VarValues::Strings(names)) =
+                (&v.values, &v.xry_values)
+            {
+                check_aliases(
+                    "enum value",
+                    labels
+                        .iter()
+                        .zip(names)
+                        .map(|(l, n)| [l.clone(), n.clone()]),
+                )?;
+            }
+        }
+        eff_decls.iter().map(decl_expr::display_name).collect()
+    } else {
+        spec.decls
+            .iter()
+            .map(|d| spec.public_name(&d.name).to_owned())
+            .collect()
+    };
+
+    if sem.transitions.is_empty() {
+        return Err(CliErr::msg("ambiguity requires named actions"));
+    }
+    sem.horizon = spec.steps;
+    let action_labels: Vec<String> = sem.transitions.iter().map(|t| t.label.clone()).collect();
+    let action_xry_names: Vec<String> = sem.transitions.iter().map(|t| t.name.clone()).collect();
+    let model = Model {
+        spec,
+        domain,
+        sem,
+        var_names,
+        action_labels,
+        action_xry_names,
+        compare_when: None,
+    };
+
+    let inferred_internal: Vec<String> = if !input_actions.is_empty() {
+        let mut explicit_inputs: HashSet<String> = HashSet::new();
+        for raw in input_actions {
+            if let Some(parts) = split_top_level(raw) {
+                for p in parts {
+                    let s = crate::py_text::py_strip(p);
+                    if !s.is_empty() {
+                        explicit_inputs.insert(s.to_owned());
+                    }
+                }
+            }
+        }
+        model
+            .action_labels
+            .iter()
+            .zip(&model.action_xry_names)
+            .filter(|(label, xry)| {
+                !explicit_inputs.contains(label.as_str())
+                    && !explicit_inputs.contains(xry.as_str())
+            })
+            .map(|(label, _)| label.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let part = build_partition(&model, input_actions, &[], &inferred_internal)?;
+    let obs_vars = resolve_observe(&model, observe)?;
+    let effective_depth = model.sem.horizon;
+    let cap = 50_000usize;
+    let outcome = match run_search(
+        &model,
+        &part,
+        &obs_vars,
+        SearchMode::Depth(effective_depth),
+        None,
+        cap,
+        1,
+    ) {
+        Ok(r) => r,
+        Err(ExploreError::Budget(m)) => {
+            SearchOutcome::plain("INCOMPLETE", format!("search budget exhausted: {m}"), false)
+        }
+        Err(ExploreError::Tool(m)) => return Err(CliErr::msg(m)),
+    };
+
+    let inferred_note = if inferred_internal.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; unspecified actions treated as internal: {}",
+            inferred_internal.join(", ")
+        )
+    };
+    let scope = format!(
+        "finite safety-satisfying executions within external depth <= {effective_depth}; comparison point: internal_quiescence{inferred_note}; does not establish uniqueness beyond this horizon or over implementations outside the model"
+    );
+    let tv_prefix = if model.domain.is_some() {
+        "1-step DRAT translation validation; "
+    } else {
+        ""
+    };
+    let evidence = match outcome.status {
+        "DIVERGENT" => format!(
+            "{tv_prefix}explicit powerset search with Path A safety and transition replay on both witnesses (no uniqueness certificate)"
+        ),
+        "NO_DIVERGENCE" => format!(
+            "{tv_prefix}complete explicit powerset search within horizon (no uniqueness certificate)"
+        ),
+        "UNEXECUTABLE" => format!(
+            "{tv_prefix}complete explicit powerset search within horizon found no executable comparison-reaching run (no uniqueness certificate)"
+        ),
+        _ => format!(
+            "{tv_prefix}incomplete explicit powerset search stopped at budget/cutoff (no verdict)"
+        ),
+    };
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
+    let unmodeled = if let Some(dname) = tier2_domain {
+        crate::verified_domain_registry::tier2_unmodeled_line(
+            "executions beyond horizon or implementations outside the model",
+            dname,
+        )
+    } else if let Some(ref origin) = tier1_origin {
+        crate::frontend_plugin_stdio::tier1_unmodeled_line(
+            "executions beyond horizon or implementations outside the model",
+            origin,
+        )
+    } else {
+        "executions beyond horizon, unobserved variables, or implementations outside the model"
+            .to_owned()
+    };
+
+    let (advisory, init_j, inputs_j, obs_a_j, obs_b_j, tr_a_j, tr_b_j) = match &outcome.witness {
+        Some(w) => (
+            Json::Str(ADVISORY_NOTE.into()),
+            model.state_json(&w.initial_state),
+            inputs_json(&model, &part, &w.common_inputs),
+            model.obs_json(&w.path_a.last().unwrap().state, &obs_vars),
+            model.obs_json(&w.path_b.last().unwrap().state, &obs_vars),
+            trace_json(&model, &part, &w.path_a),
+            trace_json(&model, &part, &w.path_b),
+        ),
+        None => (
+            Json::Null,
+            Json::Null,
+            Json::Null,
+            Json::Null,
+            Json::Null,
+            Json::Null,
+            Json::Null,
+        ),
+    };
+    let partition_obj = Json::Object(vec![
+        (
+            "input".into(),
+            Json::Array(
+                part.inputs
+                    .iter()
+                    .map(|&idx| Json::Str(model.action_labels[idx].clone()))
+                    .collect(),
+            ),
+        ),
+        (
+            "env".into(),
+            Json::Array(
+                part.envs
+                    .iter()
+                    .map(|&idx| Json::Str(model.action_labels[idx].clone()))
+                    .collect(),
+            ),
+        ),
+        (
+            "internal".into(),
+            Json::Array(
+                part.internals
+                    .iter()
+                    .map(|&idx| Json::Str(model.action_labels[idx].clone()))
+                    .collect(),
+            ),
+        ),
+    ]);
+    let obs_arr = Json::Array(
+        obs_vars
+            .iter()
+            .map(|&vi| Json::Str(model.var_names[vi].clone()))
+            .collect(),
+    );
+    let horizon_obj = Json::Object(vec![
+        ("mode".into(), Json::Str("search".into())),
+        ("external_depth".into(), Json::Int(effective_depth as i64)),
+        (
+            "beyond_horizon_unchecked".into(),
+            Json::Bool(outcome.beyond_horizon),
+        ),
+        ("max_internal_steps".into(), Json::Null),
+        ("max_states".into(), Json::Int(cap as i64)),
+    ]);
+    let report = Json::Object(vec![
+        ("schema".into(), Json::Str("xiryu-ambiguity/v1".into())),
+        ("status".into(), Json::Str(outcome.status.into())),
+        ("detail".into(), Json::Str(outcome.detail.clone())),
+        ("advisory".into(), advisory),
+        ("scope".into(), Json::Str(scope.clone())),
+        ("evidence".into(), Json::Str(evidence.clone())),
+        ("action_partition".into(), partition_obj),
+        ("observed".into(), obs_arr),
+        (
+            "comparison_point".into(),
+            Json::Str("internal_quiescence".into()),
+        ),
+        ("horizon".into(), horizon_obj),
+        ("initial_state".into(), init_j),
+        ("common_inputs".into(), inputs_j),
+        ("observation_a".into(), obs_a_j),
+        ("observation_b".into(), obs_b_j),
+        ("trace_a".into(), tr_a_j),
+        ("trace_b".into(), tr_b_j),
+    ]);
+    let exit_code = match outcome.status {
+        "NO_DIVERGENCE" => 0,
+        "DIVERGENT" => 1,
+        "UNEXECUTABLE" | "INCOMPLETE" => 3,
+        _ => 2,
+    };
+    Ok(AuditAmbiguityOutput {
+        exit_code,
+        status: outcome.status.to_owned(),
+        assurance: Some(evidence),
+        scope,
+        unmodeled,
+        detail: outcome.detail,
+        report,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,6 +5,7 @@
 //! README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py).
 
 mod ambiguity;
+mod audit_cmd;
 mod capability;
 mod composition;
 mod conformance_cmd;
@@ -1685,6 +1686,8 @@ fn cmd_check_with_registry(
     let mut reference_timeout: Option<f64> = None;
     let mut reference_memory: Option<i64> = None;
     let mut require_reference = false;
+    let mut audit = false;
+    let mut audit_opts = audit_cmd::AuditCliOptions::default();
 
     let mut i = 0usize;
     while i < args.len() {
@@ -1699,6 +1702,10 @@ fn cmd_check_with_registry(
                     | "--full-trace"
                     | "--no-cache"
                     | "--require-reference"
+                    | "--audit"
+                    | "--audit-structure"
+                    | "--audit-meta"
+                    | "--audit-strict"
             )
         }) {
             return refused(CliErr::msg(format!(
@@ -1718,6 +1725,9 @@ fn cmd_check_with_registry(
                     | "--emit-xry"
                     | "--reference-timeout"
                     | "--reference-memory"
+                    | "--audit-req"
+                    | "--audit-observe"
+                    | "--audit-input-actions"
             )
             && args.get(i + 1).is_some_and(|v| {
                 v.starts_with('-') && v != "-" && !help_scan::is_negative_number(v)
@@ -1730,6 +1740,24 @@ fn cmd_check_with_registry(
         match flag {
             "--json" => output.stdout = true,
             "--evidence" => evidence = true,
+            "--audit" => audit = true,
+            "--audit-req" => match take_opt_val(args, &mut i, inline, "--audit-req") {
+                Ok(v) => audit_opts.req_files.push(PathBuf::from(v)),
+                Err(e) => return refused(e),
+            },
+            "--audit-observe" => match take_opt_val(args, &mut i, inline, "--audit-observe") {
+                Ok(v) => audit_opts.observe.push(v.to_string()),
+                Err(e) => return refused(e),
+            },
+            "--audit-input-actions" => {
+                match take_opt_val(args, &mut i, inline, "--audit-input-actions") {
+                    Ok(v) => audit_opts.input_actions.push(v.to_string()),
+                    Err(e) => return refused(e),
+                }
+            }
+            "--audit-structure" => audit_opts.run_structure = true,
+            "--audit-meta" => audit_opts.run_meta = true,
+            "--audit-strict" => audit_opts.strict = true,
             "--proof-bundle" => match take_opt_val(args, &mut i, inline, "--proof-bundle") {
                 Ok(v) => proof_bundle = Some(PathBuf::from(v)),
                 Err(e) => return refused(e),
@@ -1816,6 +1844,42 @@ fn cmd_check_with_registry(
     if output.file == Some("-") {
         output.stdout = true;
         output.file = None;
+    }
+    let has_audit_subflag = !audit_opts.req_files.is_empty()
+        || !audit_opts.observe.is_empty()
+        || !audit_opts.input_actions.is_empty()
+        || audit_opts.run_structure
+        || audit_opts.run_meta
+        || audit_opts.strict;
+    if has_audit_subflag && !audit {
+        return CliErr::msg(
+            "--audit-req / --audit-observe / --audit-input-actions / --audit-structure / --audit-meta / --audit-strict require --audit",
+        )
+        .print_and_exit();
+    }
+    if audit {
+        audit_opts.reference_timeout = reference_timeout;
+        audit_opts.reference_memory = reference_memory;
+        audit_opts.require_reference = require_reference;
+        audit_opts.verbose = verbose;
+        return audit_cmd::cmd_check_audit(
+            &specs,
+            domain.as_deref(),
+            frontend_plugin.as_deref(),
+            proof_bundle.is_some(),
+            recheck_bundle,
+            manifest_sha256.is_some(),
+            kernel_override.is_some(),
+            emit_xry.is_some(),
+            auto_steps,
+            full_trace,
+            no_cache,
+            output.stdout,
+            output.file,
+            evidence,
+            audit_opts,
+            registry,
+        );
     }
     if evidence && !output.enabled() {
         return CliErr::msg("--evidence requires --json or --json-out").print_and_exit();
@@ -4571,13 +4635,21 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,compose,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,contract,test}} ...");
-    println!();
-    println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
+    use crate::audit_spec::{AuditEngine as _, DEFAULT_TOP_HELP_GROUPS};
+    let text = crate::audit_impl::DefaultAuditEngine
+        .format_grouped_top_help(&DEFAULT_TOP_HELP_GROUPS)
+        .unwrap_or_else(|_| {
+            format!(
+                "{}\n\n{}\n",
+                crate::audit_spec::TOP_HELP_USAGE,
+                crate::audit_spec::TOP_HELP_TAGLINE
+            )
+        });
+    print!("{text}");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,compose,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,contract,test}} ...");
+    eprintln!("{}", crate::audit_spec::TOP_HELP_USAGE);
 }
 
 pub fn run_xiryu_cli() -> ExitCode {

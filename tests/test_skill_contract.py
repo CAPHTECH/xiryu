@@ -242,7 +242,11 @@ def native_usage_problems(help_texts: dict[str, str], text: str) -> list[str]:
     return problems
 
 
-def section1_flag_problems(text: str, help_texts: dict[str, str]) -> list[str]:
+def section1_flag_problems(
+    text: str,
+    help_texts: dict[str, str],
+    native_extra_help: dict[str, str] | None = None,
+) -> list[str]:
     """Every documented flag exists, and every flag of the parser is documented (one of its spellings)."""
     problems = []
     rows = section1_rows(text)
@@ -255,6 +259,11 @@ def section1_flag_problems(text: str, help_texts: dict[str, str]) -> list[str]:
         if not groups:
             problems.append(f"`{cmd} --help` lists no option")
         known = {o for g in groups for o in g}
+        if native_extra_help and cmd in native_extra_help:
+            native_usage = set(_FLAG.findall(native_extra_help[cmd].split("\n\n", 1)[0])) - {"-h", "--help"}
+            for flag in sorted(native_usage - known):
+                known.add(flag)
+                groups = [*groups, (flag,)]
         for flag in sorted(documented - known):
             problems.append(f"section 1: `{cmd}` has no flag {flag}")
         for g in groups:
@@ -350,9 +359,9 @@ class SkillContractTest(unittest.TestCase):
             run_xiryu("trace", "check", "--json", str(spec), str(cls.tmp_path / "PROPERTY_VIOLATED.json")).stdout
         )
         cls.help = {
-            "check": run_cli("check", "--help").stdout,
+            "check": run_xiryu("check", "--help").stdout,
             "trace check": run_xiryu("trace", "check", "--help").stdout,
-            "guard": run_cli("guard", "--help").stdout,
+            "guard": run_xiryu("guard", "--help").stdout,
         }
         wide = {**os.environ, "COLUMNS": "1000"}
         cls.help_section1 = {cmd: (run_xiryu if cmd in NATIVE_ROWS else run_cli)(
@@ -374,7 +383,10 @@ class SkillContractTest(unittest.TestCase):
         self.assertEqual(flag_problems(self.block, self.help), [])
 
     def test_section1_flags_match_parsers(self):
-        self.assertEqual(section1_flag_problems(self.text, self.help_section1), [])
+        self.assertEqual(
+            section1_flag_problems(self.text, self.help_section1, {"check": self.help["check"]}),
+            [],
+        )
         self.assertEqual(native_usage_problems(self.help_section1, self.text), [])
         # A dropped option in the native usage line is caught.
         broken = dict(self.help_section1, meta=self.help_section1["meta"].replace("[--jobs N] ", ""))

@@ -142,7 +142,7 @@ pub(crate) const DOMAIN: Cmd = Cmd {
 };
 
 pub(crate) const CHECK: Cmd = cmd(
-    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--proof-bundle DIR] [--recheck-bundle] [--manifest-sha256 HEX] [--kernel PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
+    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--proof-bundle DIR] [--recheck-bundle] [--manifest-sha256 HEX] [--kernel PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] [--audit] [--audit-req FILE] [--audit-observe VAR,...] [--audit-input-actions A,...] [--audit-structure] [--audit-meta] [--audit-strict] spec [spec ...]",
     &[
         opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
         val(&["--domain"]),
