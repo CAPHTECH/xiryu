@@ -15,12 +15,13 @@ use xiryu_forge_rs::trace_concurrent_spec::{
     CertificateStatus, ConcurrentCertResult, ConcurrentDispatch, ConcurrentError,
     ConcurrentKernelCertifier, ConcurrentReasonCode, ConcurrentReportSink, ConcurrentRequest,
     ConcurrentSatResult, ConcurrentSpecLoader, ConcurrentStatus, ConcurrentTraceEngine,
-    FailedEvent, HistoryInput, LoadedConcurrentSpec, PendingCertificate, MAX_CONCURRENCY,
-    MAX_LIN_WORK, MAX_SUCCESSOR_ENUM, OBS_SCHEMA, SCHEMA_VERSION,
+    FailedEvent, HistoryInput, LoadedConcurrentSpec, PendingCertificate, SeqNum,
+    MAX_CERT_CLAUSES, MAX_CONCURRENCY, MAX_LIN_WORK, MAX_SUCCESSOR_ENUM, OBS_SCHEMA,
+    SCHEMA_VERSION,
 };
 use xiryu_forge_rs::py_text::PyInt;
 use xiryu_forge_rs::trace_json::PyVal;
-use xiryu_forge_rs::xry_parser::parse_xry_spec;
+use xiryu_forge_rs::xry_parser::parse_xry_spec_with_frames;
 
 // ------------------------------------------------------------------ Fixtures
 
@@ -103,9 +104,15 @@ impl ConcurrentSpecLoader for XryLoader {
         if let Some(e) = &self.override_err {
             return Err(e.clone());
         }
-        let spec = parse_xry_spec(spec_text).map_err(ConcurrentError::Spec)?;
+        let (spec, action_frames) =
+            parse_xry_spec_with_frames(spec_text).map_err(ConcurrentError::Spec)?;
         let names = Names::xry(&spec);
-        Ok(LoadedConcurrentSpec { spec, names, domain_expr_count: 0 })
+        Ok(LoadedConcurrentSpec {
+            spec,
+            names,
+            domain_expr_count: 0,
+            action_frames,
+        })
     }
 }
 
@@ -424,6 +431,7 @@ fn req_with(spec: &str, obs: &str, histories: Vec<(&str, &str)>, jsonl: bool) ->
         strict_obs: false,
         json_compact: false,
         work_budget: MAX_LIN_WORK,
+        cert_clause_limit: MAX_CERT_CLAUSES,
     }
 }
 
@@ -669,8 +677,9 @@ fn lost_update_non_linearizable_matches_golden_text_and_certifies_unsat() {
     assert!(r.replay.is_none());
     assert_eq!(r.failing_prefix_events, Some(2));
     assert!(matches!(
-        r.failed_event,
-        Some(FailedEvent::Segment { first_seq: 1, last_seq: 4, .. })
+        &r.failed_event,
+        Some(FailedEvent::Segment { first_seq, last_seq, .. })
+            if *first_seq == SeqNum::from_u64(1) && *last_seq == SeqNum::from_u64(4)
     ));
 
     // Shorter prefix (1 event: initial snapshot) SAT-checked; failing prefix (2 events) certified UNSAT.
@@ -734,7 +743,10 @@ fn lost_update_seen_only_in_final_snapshot_fails_at_snapshot_and_certifies() {
     assert_eq!(rep.exit_code, 1);
     let r = &rep.traces[0];
     assert_eq!(r.failing_prefix_events, Some(3));
-    assert!(matches!(r.failed_event, Some(FailedEvent::Snapshot { seq: 5, record: 3 })));
+    assert!(matches!(
+        &r.failed_event,
+        Some(FailedEvent::Snapshot { seq, record: 3 }) if *seq == SeqNum::from_u64(5)
+    ));
     assert_eq!(
         r.certificate.as_ref().unwrap().status,
         CertificateStatus::KernelAccepted
@@ -930,7 +942,10 @@ fn real_time_order_rejection_hidden_state_and_bmc_warning() {
         .run(&req_with(COUNTER_SPEC, COUNTER_OBS, vec![("g", gap)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
         .unwrap();
     assert_eq!(r_gap.status, ConcurrentStatus::NonLinearizable);
-    assert!(matches!(r_gap.traces[0].failed_event, Some(FailedEvent::Snapshot { seq: 1, .. })));
+    assert!(matches!(
+        &r_gap.traces[0].failed_event,
+        Some(FailedEvent::Snapshot { seq, .. }) if *seq == SeqNum::from_u64(1)
+    ));
 
     // Hidden state carried across segments.
     let h_spec = "\
@@ -1327,4 +1342,219 @@ fn constant_op_projection_and_broad_ignore_audit_and_strict_obs() {
         .assurance_warnings
         .iter()
         .any(|w| w.contains("BROAD_IGNORE")));
+}
+
+// ------------------------------------------------------------------ Codex #221 Regression Oracles
+
+#[test]
+fn unsupported_map_and_set_specs_exit_2() {
+    // Oracle: [Q6] (Codex #221 Major #1), docs/trace-refinement.en.md:129, trace_refine.py:2690-2691.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let h = r#"{"history": [{"seq": 0, "state": {"ok": false}}]}"#;
+    let obs = "schema = \"xiryu-obs/v1\"\n[map]\nok = \"$.ok\"\n";
+
+    let map_spec = "\
+mode bmc
+steps 2
+enum key = a | b
+var ok
+map m : key -> bool = false
+init not ok
+action flip: not ok => next.ok
+forbid false
+";
+    let err_map = engine
+        .run(&req_with(map_spec, obs, vec![("h", h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap_err();
+    assert_eq!(err_map.exit_code(), 2);
+
+    let set_spec = "\
+mode bmc
+steps 2
+enum key = a | b
+var ok
+set s : key
+init not ok
+action flip: not ok => next.ok
+forbid false
+";
+    let err_set = engine
+        .run(&req_with(set_spec, obs, vec![("h", h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap_err();
+    assert_eq!(err_set.exit_code(), 2);
+}
+
+#[test]
+fn explicit_self_assignments_stay_in_write_set_and_hit_successor_cap() {
+    // Oracle: [Q6] (Codex #221 Major #2): 17 explicit `next.xN == xN` bool vars remain in the
+    // declared write set (`ActionMetadata.frame` excludes them), so 2^17 = 131072 > 65536 exits 2.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let decls: String = (0..17).map(|i| format!("var x{i}\n")).collect();
+    let init_conj: String = (0..17).map(|i| format!("not x{i}")).collect::<Vec<_>>().join(" and ");
+    let eff_conj: String = (0..17).map(|i| format!("next.x{i} == x{i}")).collect::<Vec<_>>().join(" and ");
+    let spec = format!(
+        "mode bmc\nsteps 2\n{decls}init {init_conj}\naction noop: true => {eff_conj}\nforbid false\n"
+    );
+    let obs_map: String = (0..17).map(|i| format!("x{i} = \"$.x{i}\"\n")).collect();
+    let obs = format!("schema = \"xiryu-obs/v1\"\n[map]\n{obs_map}");
+    let state_fields: String = (0..17).map(|i| format!("\"x{i}\": false")).collect::<Vec<_>>().join(", ");
+    let h = format!(
+        r#"{{"history": [{{"seq": 0, "state": {{{state_fields}}}}}, {{"id": "a", "action": "noop", "start_seq": 1, "end_seq": 2}}]}}"#
+    );
+
+    let err = engine
+        .run(&req_with(&spec, &obs, vec![("h", &h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap_err();
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        err.message().contains("131072") && err.message().contains("65536"),
+        "expected successor cap error mentioning 131072 > 65536, got: {}",
+        err.message()
+    );
+}
+
+#[test]
+fn ignored_container_still_traverses_descendant_mappings() {
+    // Oracle: [Q5] (Codex #221 Major #3): `ignore = ["$.obj"]` + `x = "$.obj.x"` on
+    // `{"obj": {"x": false, "extra": 0}}` counts 1 read + 1 ignored (NOT 2 ignored), so
+    // `--strict-obs` accepts the history as CONFORMS (0).
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let spec = "mode bmc\nsteps 2\nvar x\ninit not x\naction flip: not x => next.x\nforbid false\n";
+    let obs = "schema = \"xiryu-obs/v1\"\nignore = [\"$.obj\"]\n[map]\nx = \"$.obj.x\"\n";
+    let h = r#"{"history": [{"seq": 0, "state": {"obj": {"x": false, "extra": 0}}}]}"#;
+    let mut req = req_with(spec, obs, vec![("h", h)], false);
+    req.strict_obs = true;
+
+    let rep = engine
+        .run(&req, &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .expect("1 read + 1 ignored must pass --strict-obs");
+    assert_eq!(rep.status, ConcurrentStatus::Conforms);
+    assert_eq!(rep.obs_audit.leaf_values.read, 1);
+    assert_eq!(rep.obs_audit.leaf_values.ignored, 1);
+    assert_eq!(rep.obs_audit.leaf_values.unmapped, 0);
+}
+
+#[test]
+fn cert_clause_limit_enforced_for_snapshot_only_and_trailing_snapshots() {
+    // Oracle: [Q7] (Codex #221 Major #4): `cert_clause_limit` is enforced during initial
+    // constraints, trailing snapshots, snapshot-only histories, and before returning CNF.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let sink = FakeSink::default();
+
+    // Snapshot-only INIT_VIOLATED history fails before any segment exists.
+    let snap_only = r#"{"history": [{"seq": 0, "state": {"counter": 2, "closed": false}}]}"#;
+    let mut req = req_with(COUNTER_SPEC, COUNTER_OBS, vec![("s", snap_only)], false);
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    req.cert_clause_limit = 5;
+
+    let err = engine
+        .run(&req, &loader, &FakeCertifier::accept(), &sink)
+        .unwrap_err();
+    assert_eq!(err.exit_code(), 2);
+    assert!(err.message().contains("clauses"), "unexpected message: {}", err.message());
+    assert!(sink.certs_written.borrow().is_empty());
+}
+
+#[test]
+fn ltl_fair_action_ref_is_allowed() {
+    // Oracle: [Q6] (Codex #221 Minor #5), trace_refine.py:2738-2744.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let spec = "\
+mode ltl
+steps 4
+var x
+init not x
+action flip: not x => next.x
+fair flip
+eventually x
+";
+    let obs = "schema = \"xiryu-obs/v1\"\n[map]\nx = \"$.x\"\n";
+    let h = r#"{"history": [
+        {"seq": 0, "state": {"x": false}},
+        {"id": "f", "action": "flip", "start_seq": 1, "end_seq": 2},
+        {"seq": 3, "state": {"x": true}}
+    ]}"#;
+
+    let rep = engine
+        .run(&req_with(spec, obs, vec![("h", h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .expect("LTL `fair flip` must be allowed");
+    assert_eq!(rep.status, ConcurrentStatus::Conforms);
+}
+
+#[test]
+fn witness_selection_is_deterministic_for_overlapping_rejected_ops() {
+    // Oracle: [Q6] (Codex #221 Minor #6): deterministic BFS ordering yields identical witnesses.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let h = r#"{"history": [
+        {"seq": 0, "state": {"counter": 0, "closed": true}},
+        {"id": "r1", "action": "inc", "start_seq": 1, "end_seq": 10, "outcome": "rejected", "response": {"error": "closed"}},
+        {"id": "r2", "action": "inc", "start_seq": 2, "end_seq": 9, "outcome": "rejected", "response": {"error": "closed"}},
+        {"id": "r3", "action": "inc", "start_seq": 3, "end_seq": 8, "outcome": "rejected", "response": {"error": "closed"}},
+        {"seq": 11, "state": {"counter": 0, "closed": true}}
+    ]}"#;
+    let mut req = req_with(COUNTER_SPEC, COUNTER_OBS, vec![("h", h)], false);
+    req.check_init = false;
+
+    let mut first: Option<Vec<String>> = None;
+    for _ in 0..20 {
+        let rep = engine
+            .run(&req, &loader, &FakeCertifier::accept(), &FakeSink::default())
+            .unwrap();
+        assert_eq!(rep.status, ConcurrentStatus::Conforms);
+        let ids: Vec<String> = rep.traces[0]
+            .linearization
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|o| o.id.clone())
+            .collect();
+        match &first {
+            None => first = Some(ids),
+            Some(expected) => assert_eq!(&ids, expected, "witness order must be deterministic"),
+        }
+    }
+}
+
+#[test]
+fn snapshot_unmapped_key_with_comma_preserves_structured_item() {
+    // Oracle: [Q5] (Codex #221 Minor #7): structured first unmapped path instead of prose split.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let h = r#"{"history": [{"seq": 0, "state": {"counter": 0, "closed": false, "x, y": 1}}]}"#;
+    let rep = engine
+        .run(&req_with(COUNTER_SPEC, COUNTER_OBS, vec![("h", h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap();
+    assert_eq!(rep.status, ConcurrentStatus::InvalidTrace);
+    assert_eq!(rep.exit_code, 5);
+    assert_eq!(rep.traces[0].reason_code, Some(ConcurrentReasonCode::UnmappedField));
+    assert_eq!(
+        rep.traces[0].diagnostic.as_ref().unwrap().item.as_deref(),
+        Some("$[\"x, y\"]")
+    );
+}
+
+#[test]
+fn arbitrary_precision_seq_numbers_above_u64_max() {
+    // Oracle: [Q4] (Codex #221 Minor #8), docs/trace-concurrent.en.md:22.
+    let engine = DefaultConcurrentTraceEngine;
+    let loader = XryLoader::ok();
+    let h = r#"{"history": [
+        {"seq": 0, "state": {"counter": 0, "closed": false}},
+        {"id": "a", "action": "inc", "start_seq": 1, "end_seq": 18446744073709551616, "response": {"value": 1}},
+        {"seq": 18446744073709551617, "state": {"counter": 1, "closed": false}}
+    ]}"#;
+    let rep = engine
+        .run(&req_with(COUNTER_SPEC, COUNTER_OBS, vec![("h", h)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .expect("seq > u64::MAX must be accepted");
+    assert_eq!(rep.status, ConcurrentStatus::Conforms);
+    let lin = rep.traces[0].linearization.as_ref().unwrap();
+    assert_eq!(lin[0].end_seq, SeqNum("18446744073709551616".to_owned()));
+    let json = engine.render_json(&rep, true);
+    assert!(json.contains("\"end_seq\":18446744073709551616"));
 }

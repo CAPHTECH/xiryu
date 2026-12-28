@@ -80,6 +80,8 @@
 //!     (explicit `null` or unknown value rejected with exit 2); `"id"` optional string defaulting
 //!     to `"#{idx}"` (0-based record index).
 //!   - Record with neither `"state"` nor `"action"` -> exit 2.
+//!   - Sequence numbers (`seq`, `start_seq`, `end_seq`) MUST preserve arbitrary-precision
+//!     non-negative integer values (e.g. `18446744073709551616` > `u64::MAX`) via [`SeqNum`].
 //!   - Structural checks (all exit 2): globally unique sequence numbers across all `seq`,
 //!     `start_seq`, `end_seq`; globally unique operation IDs; every operation `action` declared in
 //!     `spec.actions`; at least one snapshot; operations sorted by `start_seq`, snapshots sorted by
@@ -101,6 +103,9 @@
 //!   - `ignore`: list of `$...` JSON path strings (wildcards allowed). An entry whose segments are
 //!     all wildcards emits `BROAD_IGNORE` (`warning`).
 //!   - Static `obs_audit.findings` combine base `obs.audit()` findings and `[op.*]` audit findings.
+//!     Leaf counting MUST continue traversing inside containers matched by `ignore` so descendant
+//!     read mappings take precedence (e.g. `ignore = ["$.obj"]` + `x = "$.obj.x"` on
+//!     `{"obj": {"x": false, "extra": 0}}` counts `read = 1, ignored = 1, unmapped = 0`).
 //!     When `leaves.ignored > leaves.read`, append dynamic finding `EXCESSIVE_IGNORE` (`warning`)
 //!     with detail `"{ignored} JSON leaf values were covered only by `ignore`, more than the {read} read by a mapping"`.
 //!   - `--strict-obs` rejects any `warning` finding (static or dynamic) with exit 2.
@@ -112,7 +117,8 @@
 //!     - `outcome == "rejected"`: check unmapped fields (if `reject_unmapped && op has args/response`)
 //!       against `rejected + ignore`, then evaluate `rejected`.
 //!     - Unmapped field -> `INVALID_TRACE` / `UNMAPPED_FIELD` (exit 5, `item = Some(first_unmapped_path)`,
-//!       e.g. `"$.extra"` for snapshots or `"$.response.extra"` for operations).
+//!       obtained structurally from unmapped-path collection rather than splitting prose on `,`,
+//!       e.g. `"$[\"x, y\"]"` for key `"x, y"`, `"$.extra"`, or `"$.response.extra"`).
 //!     - Out-of-domain value conversion -> `INVALID_TRACE` / `MAP_NOT_TOTAL` (exit 5,
 //!       matching `trace_concurrent.py:336-337, 562-563, 602-603`):
 //!       - snapshot `MAP_NOT_TOTAL`: `item = Some("map <name>")` (prefix before the first `':'` in
@@ -123,14 +129,24 @@
 //!       (exit 2, matching `test_missing_response_is_an_error`).
 //!
 //! - **`[Q6]` Wing-Gong search, budgets & independent replay (`trace_concurrent.py:326-505`)**:
-//!   - Spec must declare at least one action (`!spec.actions.is_empty()`) and contain no `taken(...)`
-//!     action references in step formulas (else exit 2).
+//!   - Spec MUST declare at least one action (`!spec.actions.is_empty()`), MUST NOT declare `map`/`set`
+//!     (`spec.maps.is_empty()`; matching `docs/trace-refinement.en.md:129` and `trace_refine.py:2690-2691`),
+//!     and MUST NOT reference `taken(...)` inside `spec.transitions` (matching
+//!     `trace_refine.py:2738-2744`; LTL fairness clauses such as `fair flip` are allowed).
+//!     Violations exit `2`.
+//!   - Action write sets MUST come from [`LoadedConcurrentSpec::action_frames`] (`ActionMetadata.frame`
+//!     from `parse_with_metadata` / `parse_xry_spec_with_frames`), with
+//!     `action_frames.len() == spec.actions.len()` (else exit `2`). Never re-infer auto-frame from
+//!     effect syntax (explicit `next.x == x` stays in the action's write set and counts against
+//!     [`MAX_SUCCESSOR_ENUM`]).
 //!   - Work budget (`req.work_budget`, default [`MAX_LIN_WORK`] = 2,000,000) charges `total` combos
 //!     on each uncached `(action, state)` successor enumeration plus 1 per `(state, candidate op)`
 //!     check in BFS layer expansion. Exceeding -> [`ConcurrentError::Error`] (exit 2).
 //!   - Successor enumeration cap: [`MAX_SUCCESSOR_ENUM`] (65,536) assignments per action firing.
 //!     Exceeding -> [`ConcurrentError::Error`] (exit 2).
-//!   - Search explores `(linearized bitmask, abstract state)` breadth-first per segment, memoized.
+//!   - Search explores `(linearized bitmask, abstract state)` breadth-first per segment, memoized,
+//!     using deterministic ordering (NO randomized `HashMap` iteration order) so multi-witness
+//!     histories always return the exact same linearization across runs.
 //!     Note: `bitmask` width must support up to `MAX_CONCURRENCY` (24) — or full segment length
 //!     when sequential ops lie in the same segment! Phase B MUST use arbitrary-size or bitset keys
 //!     (NOT a fixed `u32` mask) when a segment contains > 32 sequential operations.
@@ -160,7 +176,10 @@
 //!       - `rejected`: `-x => (not act.guard and same)` plus `-x v value_lit(p - 1, var, val)` for `rej`.
 //!       - `applied`: `-x => (act.guard and act.effect and *spec.transitions)` plus `pre` at `p - 1`
 //!         and `post` at `p`.
-//!     - Clause cap: [`MAX_CERT_CLAUSES`] (5,000,000); exceeding -> exit 2.
+//!     - Clause cap: `req.cert_clause_limit` (default [`MAX_CERT_CLAUSES`] = 5,000,000), enforced
+//!       during initial state/rule/init emission, during segment and trailing snapshot emission
+//!       (including snapshot-only histories), and immediately before returning `CompiledCnf`;
+//!       exceeding -> exit 2 (0 certificate files written).
 //!   - SAT cross-check when `failing_prefix_events >= 2`:
 //!     - Encode `failing_prefix_events - 1` and call [`ConcurrentKernelCertifier::check_sat`].
 //!     - `Unsat`, malformed assignment (duplicate/empty position), or failed concrete replay ->
@@ -232,7 +251,9 @@
 //!       `[trace]   certificate: {status} ({detail})`.
 //!   - Unlike serial mode, concurrent mode does NOT emit `Transition coverage:` or `Negative coverage:`.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::cnf::{CompiledCnf, Spec};
@@ -249,6 +270,54 @@ pub const MAX_CERT_CLAUSES: usize = 5_000_000;
 pub const MAX_AGGREGATE_STEPS: i64 = 1_000_000;
 pub const MAX_REPORTED_UNMAPPED: usize = 10;
 pub const MAX_REPORTED_BELIEF: usize = 8;
+
+/// Canonical arbitrary-precision non-negative logical sequence number (decimal ASCII digits,
+/// no leading zeros except `"0"`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SeqNum(pub String);
+
+impl SeqNum {
+    pub fn from_u64(v: u64) -> Self {
+        Self(v.to_string())
+    }
+
+    pub fn parse_decimal(raw: &str) -> Result<Self, String> {
+        if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("invalid non-negative integer sequence number: {raw:?}"));
+        }
+        let trimmed = raw.trim_start_matches('0');
+        Ok(Self(if trimmed.is_empty() {
+            "0".to_owned()
+        } else {
+            trimmed.to_owned()
+        }))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Ord for SeqNum {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.as_bytes().cmp(other.0.as_bytes()))
+    }
+}
+
+impl PartialOrd for SeqNum {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl fmt::Display for SeqNum {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// Top-level or per-history concurrent refinement verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +535,7 @@ pub struct ConcurrentRequest {
     pub strict_obs: bool,
     pub json_compact: bool,
     pub work_budget: usize,
+    pub cert_clause_limit: usize,
 }
 
 /// Parsed and validated abstract spec paired with its public naming table.
@@ -474,6 +544,9 @@ pub struct LoadedConcurrentSpec {
     pub names: Names,
     /// Leading `spec.rules` entries emitted by domain translation (0 for raw `.xry`).
     pub domain_expr_count: usize,
+    /// Declared automatic-frame variable names per action (`ActionMetadata.frame`, aligned with
+    /// `spec.actions`). Must have `action_frames.len() == spec.actions.len()`.
+    pub action_frames: Vec<Vec<String>>,
 }
 
 /// Outcome of a SAT cross-check on the `(failing_prefix_events - 1)` prefix.
@@ -511,20 +584,20 @@ pub struct OpBrief {
     pub id: String,
     pub action: String,
     pub outcome: OpOutcome,
-    pub start_seq: u64,
-    pub end_seq: u64,
+    pub start_seq: SeqNum,
+    pub end_seq: SeqNum,
 }
 
 /// Location of the first event where linearizability or validation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FailedEvent {
     Snapshot {
-        seq: u64,
+        seq: SeqNum,
         record: usize,
     },
     Segment {
-        first_seq: u64,
-        last_seq: u64,
+        first_seq: SeqNum,
+        last_seq: SeqNum,
         operations: Vec<OpBrief>,
     },
 }

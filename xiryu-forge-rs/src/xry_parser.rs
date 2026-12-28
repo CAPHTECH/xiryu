@@ -3883,6 +3883,24 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     parse_xry_resolved(&lines)
 }
 
+/// Parse `.xry` source text into `(cnf::Spec, action_frames)` preserving each action's declared
+/// automatic-frame variable list from `ActionMetadata.frame` (Issue #457 Step 3).
+pub fn parse_xry_spec_with_frames(xry_text: &str) -> Result<(Spec, Vec<Vec<String>>), String> {
+    let lines: Vec<XryLine<'_>> = xry_text
+        .split('\n')
+        .enumerate()
+        .map(|(i, t)| XryLine {
+            text: t,
+            file: None,
+            line_no: i + 1,
+        })
+        .collect();
+    let mut meta: Vec<ActionMetadata> = Vec::new();
+    let spec = parse_with_metadata(&lines, MAX_CLAUSES_PER_TRANSITION, Some(&mut meta))?;
+    let frames = meta.into_iter().map(|m| m.frame).collect();
+    Ok((spec, frames))
+}
+
 /// Maximum decimal digits allowed in an `int` declaration endpoint, matching Python's default
 /// `sys.get_int_max_str_digits()` (Issue #134).
 const MAX_INT_DECL_DIGITS: usize = 4300;
