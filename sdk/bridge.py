@@ -99,17 +99,33 @@ def run(config, ids, driver):
     cmd.extend(["--timeout", str(timeout)])
     child_box = [None]
     pending_stop = [False]
+    stopping = [False]
 
     def stop(*_):
         pending_stop[0] = True
         child = child_box[0]
-        if child is not None:
+        if child is None or stopping[0]:
+            return
+        stopping[0] = True
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
             child.terminate()
+            child.wait(3)
+        except subprocess.TimeoutExpired:
+            try:
+                child.kill()
+            except ProcessLookupError:
+                pass
             try:
                 child.wait(3)
             except subprocess.TimeoutExpired:
-                child.kill()
-            raise TimeoutError("runner timed out or was cancelled")
+                pass
+        except ProcessLookupError:
+            try:
+                child.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
+        raise TimeoutError("runner timed out or was cancelled")
 
     previous = signal.signal(signal.SIGTERM, stop)
     try:
