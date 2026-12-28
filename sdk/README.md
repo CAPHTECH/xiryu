@@ -154,7 +154,37 @@ Pass scenario names after the runner name to select a subset.
 
 Linux validation used Python 3.12/3.13, pytest 9, Node 26, Vitest 4, Jest 30, Rust 1.99,
 Go 1.27, Swift 6.2.1, JDK 21, Gradle 8.14.3, Kotlin 2.2.21 and JUnit 5.13.4.
-macOS arm64 validation for the Swift Testing SDK is executed by
+
+Observed macOS arm64 validation for the Swift Testing SDK ran via
 [`.github/workflows/sdk-swift-macos.yml`](../.github/workflows/sdk-swift-macos.yml)
-(pending first run results). This matrix does not establish compatibility with
-other versions, Xcode, Windows, Android or iOS.
+at commit `e30e288` (run `52390767618`, all 17 steps green):
+
+- **Environment:** `macOS 26.7.3 (25G342)` (`arm64`),
+  `Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)`,
+  `Xcode 26.6 (Build version 17F113)`, `Testing Library Version: 1902`,
+  `CaDiCaL 2.1.3`, `xiryu 0.14.1`.
+- **Strict builds (zero errors):**
+  `swift build --product PaymentDriver -Xswiftc -warnings-as-errors` (10.35s) and
+  `swift build --build-tests -Xswiftc -warnings-as-errors` (11.12s).
+- **`swift test -v --filter XiryuTestingTests`:** 10/10 passed in 0.441s
+  (including actor isolation, async refusal vs. thrown error, waiter
+  cancellation, inherited-stdout post-exit cancel in 0.083s, `SIGKILL`
+  escalation in 0.290s, and real bridge cancellation in 0.441s).
+- **`swift test -v --filter PaymentTests` (normal, limit 2):** `second_retry`
+  and `reject_third_retry` passed (`2 test cases passed after 0.402 seconds`).
+- **`PAYMENT_LIMIT=1 swift test -v --filter PaymentTests`:** failed non-zero with
+  `Caught error: second_retry CONFORMANCE_VIOLATED ENABLED_REJECTED step=4 retry_gateway_timeout auth_retries=1`
+  and `Caught error: reject_third_retry NOT_RUN`.
+- **`XIRYU_DRIVER` wrapper override:** passed (marker verified,
+  `2 test cases passed after 0.411 seconds`).
+- **`python3 sdk/verify.py swift`:** 9/9 scenarios passed (`normal`,
+  `one_retry`, `coverage`, `env`, `projection`, `malformed`, `version`,
+  `absent`, `timeout`; 0 CLI launches for `absent`, 1 for the other 8).
+- **`python3 -B selftest/sdk/matrix.py swift`:** 9/9 scenarios passed (replayed
+  against `selftest/sdk/requirements.dsl`).
+
+The final R4 head commit re-runs `.github/workflows/sdk-swift-macos.yml` in PR
+CI. This matrix does not establish compatibility with other versions, Xcode IDE
+GUI runs, iOS / simulator / real-device execution, Windows Swift, Android,
+external registry publishing, or individual case-ID filtering for Swift Testing
+and JUnit 5.

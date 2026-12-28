@@ -311,6 +311,21 @@ to check error paths too. It returns 0 when the expected positive and negative o
   Xcode displays them in Test Navigator and Test Report.
 - **Host boundary:** The Swift SDK relies on `Foundation.Process` (macOS/Linux host only); in-app
   execution on iOS simulators or physical devices is outside scope.
+- **Observed macOS arm64 CI evidence (`.github/workflows/sdk-swift-macos.yml`, commit `e30e288`, run `52390767618`, all 17 steps green):**
+  `macOS 26.7.3 (25G342)` (`arm64`), `Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)`,
+  `Xcode 26.6 (Build version 17F113)`, `Testing Library Version: 1902`, `CaDiCaL 2.1.3`, `xiryu 0.14.1`.
+  Strict builds with `-Xswiftc -warnings-as-errors` passed with zero errors (`PaymentDriver` 10.35s,
+  tests 11.12s); `XiryuTestingTests` passed 10/10 in 0.441s (actor isolation, async refusal vs.
+  thrown error, waiter cancellation, inherited-stdout post-exit cancel 0.083s, `SIGKILL` escalation
+  0.290s, real bridge cancellation 0.441s); `PaymentTests` passed `second_retry` and
+  `reject_third_retry` at limit 2 (0.402s) and failed non-zero at `PAYMENT_LIMIT=1` with
+  `Caught error: second_retry CONFORMANCE_VIOLATED ENABLED_REJECTED step=4 retry_gateway_timeout auth_retries=1`
+  and `Caught error: reject_third_retry NOT_RUN`; `XIRYU_DRIVER` wrapper override passed (marker
+  verified, 0.411s); `python3 sdk/verify.py swift` passed 9/9 scenarios (0 CLI launches for `absent`,
+  1 for the other 8); `python3 -B selftest/sdk/matrix.py swift` passed 9/9 scenarios against
+  `selftest/sdk/requirements.dsl`. The final R4 head commit re-runs the workflow in PR CI.
+  Unchecked / out of scope: Xcode IDE GUI, iOS / simulator / real-device execution, Windows Swift,
+  external registry publishing, and individual case-ID filtering for Swift Testing and JUnit 5.
 - **Filtering across the six languages:** `selftest/sdk/matrix.py` verifies individual case-ID
   filtering for pytest, Vitest, Jest, cargo test, and Go (checking that the whole plan still runs
   once a case starts). Swift Testing and JUnit 5 are tested with the whole parameterized suite;
