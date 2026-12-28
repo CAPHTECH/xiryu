@@ -1,10 +1,12 @@
 //! Phase C host adapter for `xiryu check --audit` (Issue #452, schema `xiryu-audit/v1`).
 //!
-//! Parses, lowers, and validates (1-step DRAT TV with `TvScope::IncludeTransitions`) the target
-//! spec **once** in `parse_once`, then reuses that loaded model in-process across `check`,
-//! `capability`, `ambiguity`, `structure`, and `meta`. Validation, short-circuit disclosure,
-//! `NOT_REQUESTED` handling, max exit-code aggregation, `next_action`, and JSON serialization
-//! are delegated strictly to [`crate::audit_impl::DefaultAuditEngine`].
+//! Parses, lowers, and validates the target spec **once** in `parse_once` (1-step DRAT TV with
+//! `TvScope::IncludeTransitions` applies to declarative, Tier 2, and plugin models, not core
+//! `.xry`), then reuses that loaded model in-process across `check`, `capability`, `ambiguity`,
+//! and `structure`. `meta` re-parses mutated clones of the in-memory primary source and may still
+//! resolve includes/schemas from disk. Validation, short-circuit disclosure, `NOT_REQUESTED`
+//! handling, max exit-code aggregation, `next_action`, and JSON serialization are delegated
+//! strictly to [`crate::audit_impl::DefaultAuditEngine`].
 
 use std::fs;
 use std::path::{Path, PathBuf};

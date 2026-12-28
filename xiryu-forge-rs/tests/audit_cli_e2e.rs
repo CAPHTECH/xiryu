@@ -587,28 +587,19 @@ fn check_audit_refuses_schema_overwrite_and_tier2_plugin_strict_meta() {
     assert_eq!(std::fs::read_to_string(&schema_path).unwrap(), orig_schema);
 
     // Tier 2 frontend plugin manifest with `--audit-strict --audit-meta` must exit 2.
-    let manifest_path = tmp.join("plugin.toml");
-    std::fs::write(
-        &manifest_path,
-        "\
-protocol = \"xiryu-frontend/v1\"
-mode = \"tier2\"
-domain = \"fake_tier2\"
-translator = [\"true\"]
-reference = [\"false\"]
-",
-    )
-    .expect("write tier2 manifest");
-    let mp = manifest_path.to_string_lossy().into_owned();
     let (c_t2, _, e_t2) = run_xiryu(&[
         "check",
         "--audit",
         "--frontend-plugin",
-        &mp,
+        "examples/plugins/tier2.toml",
         "--audit-strict",
         "--audit-meta",
         &sp,
     ]);
     let _ = std::fs::remove_dir_all(&tmp);
     assert_eq!(c_t2, 2, "{e_t2}");
+    assert!(
+        e_t2.contains("is not supported for Tier 2 frontend plugins"),
+        "expected Tier 2 strict-meta diagnostic, got: {e_t2}"
+    );
 }
