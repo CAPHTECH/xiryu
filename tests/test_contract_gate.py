@@ -463,6 +463,16 @@ class ContractGateTest(unittest.TestCase):
             self.assertIn("could not be read or parsed", mal_diff["unmodeled"])
             self.assertNotIn("did not define contract", mal_diff["unmodeled"])
 
+            # P2: tracked manifest whose git blob object is missing must report unreadable, not absent.
+            blob_sha = _git(mal_repo, "rev-parse", "main:xiryu-contract.toml")
+            blob_path = mal_repo / ".git" / "objects" / blob_sha[:2] / blob_sha[2:]
+            blob_path.unlink()
+            miss_res = run_xiryu("contract", "check", "--base-ref", "main", "--json", str(mal_manifest))
+            self.assertEqual(miss_res.returncode, 0, msg=miss_res.stdout + miss_res.stderr)
+            miss_diff = {c["check"]: c for c in json.loads(miss_res.stdout)["contracts"][0]["checks"]}["diff"]
+            self.assertIn("could not be read or parsed", miss_diff["unmodeled"])
+            self.assertNotIn("did not exist", miss_diff["unmodeled"])
+
     def test_contract_action_script_outputs_and_summary(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
