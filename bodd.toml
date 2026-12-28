@@ -47,6 +47,8 @@ spec_paths = [
   "xiryu-forge-rs/tests/audit_conformance.rs",
   "xiryu-forge-rs/src/trace_refine_spec.rs",
   "xiryu-forge-rs/tests/trace_refine_conformance.rs",
+  "xiryu-forge-rs/src/source_attest_spec.rs",
+  "xiryu-forge-rs/tests/source_attest_conformance.rs",
 ]
 
 [volatile]
@@ -69,6 +71,7 @@ impl_paths = [
   "xiryu-forge-rs/src/contract_grounding_impl.rs",
   "xiryu-forge-rs/src/audit_impl.rs",
   "xiryu-forge-rs/src/trace_refine_impl.rs",
+  "xiryu-forge-rs/src/source_attest_impl.rs",
 ]
 
 [commands]

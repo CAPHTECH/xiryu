@@ -27,6 +27,8 @@ pub mod proof_bundle;
 pub mod py_text;
 pub mod refine;
 pub mod solver;
+pub mod source_attest_impl;
+pub mod source_attest_spec;
 pub mod spec_ir;
 pub mod sql_extract;
 pub mod sql_migration;
