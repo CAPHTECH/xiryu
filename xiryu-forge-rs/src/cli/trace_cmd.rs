@@ -2117,26 +2117,34 @@ fn norm_input_for_check(raw: &str) -> String {
     }
 }
 
+/// File identity `(dev, ino)` of an open Unix file descriptor when it refers to a regular file.
+/// Uses `fstat` on a cloned descriptor rather than `stat("/dev/stdin")`, which returns `S_IFCHR`
+/// on macOS devfs even when fd 0 is redirected from a regular file.
+#[cfg(unix)]
+fn fd_file_id(fd: std::os::fd::BorrowedFd<'_>) -> Result<Option<(u64, u64)>, AttestError> {
+    use std::fs::File;
+    use std::os::unix::fs::MetadataExt;
+    let dup = fd.try_clone_to_owned().map_err(|e| {
+        AttestError::new(format!(
+            "cannot inspect stdin file identity for --json-out overwrite check: {}",
+            py_strerror(&e)
+        ))
+    })?;
+    let m = File::from(dup).metadata().map_err(|e| {
+        AttestError::new(format!(
+            "cannot inspect stdin file identity for --json-out overwrite check: {}",
+            py_strerror(&e)
+        ))
+    })?;
+    Ok(m.file_type().is_file().then(|| (m.dev(), m.ino())))
+}
+
 /// File identity `(dev, ino)` of fd 0 when stdin is redirected from a regular file.
-/// Fails closed (`Err`) on Unix if none of the fd-0 metadata paths can be inspected.
+/// Fails closed (`Err`) on Unix if fd 0 metadata cannot be inspected.
 #[cfg(unix)]
 fn stdin_file_id() -> Result<Option<(u64, u64)>, AttestError> {
-    use std::os::unix::fs::MetadataExt;
-    let mut last_err = None;
-    for p in ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"] {
-        match fs::metadata(p) {
-            Ok(m) => {
-                return Ok(m.file_type().is_file().then(|| (m.dev(), m.ino())));
-            }
-            Err(e) => last_err = Some(e),
-        }
-    }
-    let detail = last_err
-        .map(|e| py_strerror(&e))
-        .unwrap_or_else(|| "unavailable".to_owned());
-    Err(AttestError::new(format!(
-        "cannot inspect stdin file identity for --json-out overwrite check: {detail}"
-    )))
+    use std::os::fd::AsFd;
+    fd_file_id(std::io::stdin().as_fd())
 }
 
 #[cfg(not(unix))]
@@ -3078,6 +3086,34 @@ mod tests {
             fs::write(&safe_out, "existing-report").unwrap();
             assert!(s_ok.check_output_path(Some(&safe_s), &[&spec_s, &lcov_s, &src_real]).is_ok());
         }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fd_file_id_tracks_regular_file_and_ignores_char_device() {
+        use std::io::Read;
+        use std::os::fd::AsFd;
+
+        let base = std::env::temp_dir().join(format!("xiryu-fd-id-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let p = base.join("sample.lcov");
+        fs::write(&p, "SF:a.py\n").unwrap();
+
+        let mut f = fs::File::open(&p).unwrap();
+        let expected = file_id(&p);
+        assert!(expected.is_some());
+        assert_eq!(fd_file_id(f.as_fd()).unwrap(), expected);
+
+        // Cloning fd for fstat must leave the original descriptor open and readable.
+        let mut buf = String::new();
+        f.read_to_string(&mut buf).unwrap();
+        assert_eq!(buf, "SF:a.py\n");
+
+        let devnull = fs::File::open("/dev/null").unwrap();
+        assert_eq!(fd_file_id(devnull.as_fd()).unwrap(), None);
 
         let _ = fs::remove_dir_all(&base);
     }
