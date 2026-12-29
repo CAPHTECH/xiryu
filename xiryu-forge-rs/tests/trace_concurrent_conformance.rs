@@ -720,9 +720,10 @@ fn lost_update_non_linearizable_matches_golden_text_and_certifies_unsat() {
 
     // With certificate, format_text_report appends the exact KERNEL_ACCEPTED path line.
     let with_cert = engine.format_text_report(&rep);
-    assert!(with_cert.contains(
-        "[trace]   certificate: KERNEL_ACCEPTED /tmp/certs/trace0.cnf /tmp/certs/trace0.drat (prefix of 2 events)\n"
-    ));
+    let expected_cert_line = format!(
+        "[trace]   certificate: KERNEL_ACCEPTED {expected_cnf} {expected_drat} (prefix of 2 events)\n"
+    );
+    assert!(with_cert.contains(&expected_cert_line));
 }
 
 #[test]
