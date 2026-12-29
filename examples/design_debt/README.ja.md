@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[Design Debt Review](../../skills/design-debt-review/SKILL.md) を使い、仕様や利用環境が変わったときに現行設計のどこが問題になるかを調べる。HigherGraphen MCP で確認候補を絞り、xiryu で現行設計と修正案を比較する。
+[bodd-design-debt スキル](https://github.com/CAPHTECH/boundary-driven-dev/blob/main/skills/bodd-design-debt/SKILL.md) を使い、仕様や利用環境が変わったときに現行設計のどこが問題になるかを調べる。HigherGraphen MCP で確認候補を絞り、xiryu で現行設計と修正案を比較する。
 
 | 設計領域 | 変更シナリオ | 検出した問題 | 検証方法 |
 |---|---|---|---|
