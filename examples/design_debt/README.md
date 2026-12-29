@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-Use the [Design Debt Review skill](../../skills/design-debt-review/SKILL.md) to ask which assumptions would break if requirements changed. HigherGraphen MCP identifies dependencies worth inspecting. xiryu checks the current design and alternatives against explicit requirements.
+Use the [bodd-design-debt skill](https://github.com/CAPHTECH/boundary-driven-dev/blob/main/skills/bodd-design-debt/SKILL.md) to ask which assumptions would break if requirements changed. HigherGraphen MCP identifies dependencies worth inspecting. xiryu checks the current design and alternatives against explicit requirements.
 
 **Looking for the external frontend plugin?** Start with the [relational DSFL walkthrough](#relational). The [manifest](relational/plugin.toml) registers the translator and reference implementation. The [tenant model](relational/tenants.toml) is the input.
 
