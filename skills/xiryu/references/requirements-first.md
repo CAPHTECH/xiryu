@@ -29,6 +29,25 @@ implementation can serve as the oracle. Test the documented boundaries directly 
 8. **Feed gaps back.** For behavior that the model lacks, decide whether it is a requirement and return to step 1.
    Never relax a requirement to match the implementation.
 
+## Handoff
+
+Carry forward the source of each confirmed decision, its example, and any explicit
+revision. Run preserved examples on both revisions from the same initial state.
+Record pre-existing failures separately from new regressions. Use the new expectation
+only for an approved change. Keep unmatched observations and skipped checks visible.
+
+From a built checkout, try the first step of a handoff on the API audit model:
+
+```sh
+xiryu-forge-rs/target/release/xiryu check --domain workflow scripts/api_audit/evidence.dsl
+```
+
+Expect VERIFIED (exit 0). This checks the modeled classification rules. It leaves the
+Python implementation and the cost of handing decisions to another agent unchecked.
+For a controlled comparison, freeze tasks, independent expectations and budgets before
+collecting results. The [study protocol](../../../research/continuous-verification/protocol.md)
+has no adoption result yet.
+
 ## Example
 
 A payment webhook arrives twice. The documented rules allow one shipment or two. The decided model allows one.
