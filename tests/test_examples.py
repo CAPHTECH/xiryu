@@ -79,6 +79,8 @@ COMPOSITION_EXAMPLES = {
     "composition/system.toml", "composition/revised.toml",
     "composition/stock.xry", "composition/payment.xry",
     "composition/checkout.json", "composition/relaxed.json",
+    # Full-search cutoff and projected SAFE in test_composition_strategy.py.
+    "composition/channels/channel.dsl", "composition/channels/independent.json",
     "composition/multi_vendor/app.dsl",
     "composition/multi_vendor/idp.dsl",
     "composition/multi_vendor/pay.dsl",
