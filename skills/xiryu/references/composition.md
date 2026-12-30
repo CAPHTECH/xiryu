@@ -60,6 +60,54 @@ A blocked or unfinished projection likewise falls back. Only the full search
 can return BLOCKED, VIOLATION or INCOMPLETE. Invalid inputs still exit 2.
 Use `full` for consumers that expect the product schema or need its counts.
 
+## Reuse required action paths
+
+Use `--incremental` for repeated required-action checks in a trusted working
+directory. It enables `--strategy auto`. Any explicit `--strategy full`
+conflicts with `--incremental` (exit 2), even if followed by another strategy.
+Without `--incremental`, compose leaves the cache alone.
+
+From the repository root, run these commands on a fresh copy. The edit removes
+one requirement on c5 while keeping its four transitions.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=$(mktemp -d)
+cp examples/composition/channels/{channel.dsl,independent.json} "$d/"
+m="$d/independent.json"
+"$x" compose --incremental --json "$m"    # SAFE (0), 6 checked, 24 fresh states
+"$x" compose --incremental --json "$m"    # SAFE (0), 6 reused, 0 fresh states
+python3 - "$m" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+doc = json.loads(p.read_text())
+doc["require"].remove("c5.advance3")
+p.write_text(json.dumps(doc))
+PY
+"$x" compose --incremental --json "$m"    # SAFE (0), only c5 checked, 4 fresh states
+"$x" compose --incremental --json --depth 0 "$m"  # INCOMPLETE (3), full search
+```
+
+On reduced success, `xiryu-compose-incremental/v1` lists owner names in
+`checked` (fresh search) and `reused` (replayed paths). `checked_states`
+counts only fresh searches. Zero still involves loading and validating the
+model, checking initial conditions and replaying paths. `required_actions`
+counts operations across both lists, 24 before the edit and 23 after it.
+
+Each owner needs matching projected states, transitions, initial conditions,
+required actions, guard and synchronization dependencies, limits and version.
+Every required action must occur on a valid replay in the current projection.
+An invalid or missing entry triggers a new search. The same fallback rules as
+auto apply, including the full `xiryu-compose/v1` output. A hit establishes
+reachability only. It does not reproduce a full graph, attest to historical
+search costs or guarantee a speedup.
+
+A successful reduction can replace `.xiryu-cache/<manifest filename>.cache.json`
+next to the manifest. It contains action names and private state indices.
+Keep this disposable file local. Delete it for a cold run. Full search, errors
+and cutoffs leave the last successful snapshot untouched. A failed write
+warns on stderr and leaves the verdict intact.
+
 ## Write a manifest
 
 ```json
@@ -316,4 +364,5 @@ python3 -B research/compositional/history/replay.py
 
 These experiments exercise finite models and selected implementations.
 The [automatic CLI strategy](#check-required-actions) reuses the Enabled
-projections with graph traversal. It does not persist cache entries.
+projections with graph traversal. Only [incremental mode](#reuse-required-action-paths)
+persists paths across processes.

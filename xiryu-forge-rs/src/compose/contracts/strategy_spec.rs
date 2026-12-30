@@ -11,8 +11,9 @@
 //! [Q3] Some requires a complete safe graph_report under the supplied limits for
 //! every projection. None means retry the ordinary graph search, including on
 //! blockage or cutoff. Errors propagate. Never infer a negative verdict here.
-//! [Q4] Only an explicit --strategy auto on a single model without --graph or
-//! external labels may use this evidence. Full search keeps its existing output.
+//! [Q4] Only auto mode on a single model without --graph or external labels
+//! may use projections. --incremental opts into auto with the separate witness
+//! checks in incremental_spec. Full search keeps its existing output.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Strategy {
     Local,

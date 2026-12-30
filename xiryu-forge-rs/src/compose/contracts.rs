@@ -3,6 +3,12 @@
 use super::*;
 
 #[cfg(test)]
+mod incremental_conformance;
+mod incremental_impl;
+pub(crate) mod incremental_spec;
+pub(crate) use incremental_impl::incremental;
+
+#[cfg(test)]
 mod strategy_conformance;
 mod strategy_impl;
 pub(crate) mod strategy_spec;

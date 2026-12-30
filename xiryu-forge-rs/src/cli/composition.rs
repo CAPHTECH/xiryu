@@ -1,8 +1,8 @@
 //! Product graphs with full state observations and required action reachability.
 mod manifest;
 use super::{help_scan, split_flag, take_opt_val, CliErr, ExitCode, Json, Path};
-use crate::compose::contracts::reduce;
 use crate::compose::contracts::strategy_spec::{Reduction, Strategy};
+use crate::compose::contracts::{incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::{Limits, Product, Report, Status, Trace, Value};
@@ -431,7 +431,7 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
-fn reduced_output(report: Reduction, json: bool) -> String {
+fn reduced_output(report: Reduction, json: bool, owners: Option<(&[String], &[String])>) -> String {
     let strategy = match report.strategy {
         Strategy::Local => "local",
         Strategy::Contracts => "contracts",
@@ -439,22 +439,67 @@ fn reduced_output(report: Reduction, json: bool) -> String {
     let checked_states = report.checked_states;
     let required_actions = report.required_actions;
     if json {
-        let doc = obj([
-            ("schema", Json::Str("xiryu-compose-reachability/v1".into())),
+        let schema = if owners.is_some() {
+            "xiryu-compose-incremental/v1"
+        } else {
+            "xiryu-compose-reachability/v1"
+        };
+        let mut doc = obj([
+            ("schema", Json::Str(schema.into())),
             ("strategy", Json::Str(strategy.into())),
             ("result", Json::Str("SAFE".into())),
             ("exit_code", Json::Int(0)),
             ("checked_states", Json::Int(checked_states as i64)),
             ("required_actions", Json::Int(required_actions as i64)),
         ]);
+        if let (Some((checked, reused)), Json::Object(fields)) = (owners, &mut doc) {
+            fields.push(("checked".into(), strings(checked)));
+            fields.push(("reused".into(), strings(reused)));
+        }
         doc.to_json_string() + "\n"
     } else {
+        let details = owners.map_or_else(String::new, |(checked, reused)| {
+            format!(
+                "Owners checked ({}): {}\nOwners reused ({}): {}\n",
+                checked.len(),
+                strings(checked).to_json_string(),
+                reused.len(),
+                strings(reused).to_json_string()
+            )
+        });
         format!(
             "Required actions: {required_actions}, projected states checked: {checked_states}\n\
-             [xiryu] Result: SAFE\n\
+             {details}[xiryu] Result: SAFE\n\
              [xiryu] Scope: required action reachability ({strategy})\n"
         )
     }
+}
+
+fn incremental_output(
+    manifest: &Path,
+    model: &Product,
+    limits: Limits,
+    json: bool,
+) -> Result<Option<String>, String> {
+    let mut name = manifest.file_name().unwrap_or_default().to_owned();
+    name.push(".cache.json");
+    let path = manifest.with_file_name(".xiryu-cache").join(name);
+    let cache = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| crate::json::parse_json(&text).ok());
+    let Some(report) = incremental(model, limits, cache.as_ref())? else {
+        return Ok(None);
+    };
+    if !report.checked.is_empty() {
+        if let Err(error) = crate::xry_meta::atomic_write_json_file(&path, &report.cache) {
+            eprintln!("[xiryu] WARNING: cannot update composition cache: {error}");
+        }
+    }
+    Ok(Some(reduced_output(
+        report.reduction,
+        json,
+        Some((&report.checked, &report.reused)),
+    )))
 }
 
 fn evaluate(
@@ -463,6 +508,7 @@ fn evaluate(
     json: bool,
     graph: bool,
     auto: bool,
+    reuse: bool,
 ) -> Result<(u8, String), String> {
     if graph && (!json || files.len() != 1) {
         return Err("--graph requires --json and one model".into());
@@ -484,9 +530,17 @@ fn evaluate(
                 return Err(format!("incomparable declared values for {key}"));
             }
         }
-    } else if auto && !graph && after.2.external_ops.is_empty() {
-        if let Some(report) = reduce(&after.0, limits).map_err(|e| format!("{candidate}: {e}"))? {
-            return Ok((0, reduced_output(report, json)));
+    } else if (auto || reuse) && !graph && after.2.external_ops.is_empty() {
+        let error = |e| format!("{candidate}: {e}");
+        let output = if reuse && after.0.rules.is_empty() {
+            incremental_output(Path::new(candidate), &after.0, limits, json).map_err(error)?
+        } else {
+            reduce(&after.0, limits)
+                .map_err(error)?
+                .map(|r| reduced_output(r, json, None))
+        };
+        if let Some(text) = output {
+            return Ok((0, text));
         }
     }
     let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
@@ -556,6 +610,8 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     let mut json = false;
     let mut graph = false;
     let mut auto = false;
+    let mut explicit_full = false;
+    let mut reuse = false;
     let mut files = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -563,9 +619,13 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         match flag {
             "--graph" if inline.is_none() => graph = true,
             "--json" if inline.is_none() => json = true,
+            "--incremental" if inline.is_none() => reuse = true,
             "--strategy" => {
                 auto = match take_opt_val(args, &mut i, inline, flag)? {
-                    "full" => false,
+                    "full" => {
+                        explicit_full = true;
+                        false
+                    }
                     "auto" => true,
                     _ => return Err(CliErr::msg("--strategy: expected full or auto")),
                 };
@@ -591,7 +651,10 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         }
         i += 1;
     }
-    evaluate(&files, limits, json, graph, auto).map_err(CliErr::msg)
+    if reuse && explicit_full {
+        return Err(CliErr::msg("--incremental conflicts with --strategy full"));
+    }
+    evaluate(&files, limits, json, graph, auto, reuse).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {

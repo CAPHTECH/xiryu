@@ -225,8 +225,8 @@ pub(crate) const PROVE: Cmd = cmd(
 );
 
 pub(crate) const COMPOSE: Cmd = cmd(
-    r#"usage: xiryu compose [-h] [--strategy MODE] [--depth N] [--max-tuples N]
-                     [--json] [--graph] [OLD] MODEL
+    r#"usage: xiryu compose [-h] [--strategy MODE] [--incremental] [--depth N]
+                     [--max-tuples N] [--json] [--graph] [OLD] MODEL
 
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
@@ -235,15 +235,19 @@ require, forbid and external. Full search observes all state variables.
                   no forbidden patterns, no external actions and no --graph,
                   auto tries to establish SAFE by checking projections. It uses
                   full search otherwise. Limits apply separately to each search.
+  --incremental   Implies auto and conflicts with --strategy full. Replay cached
+                  witnesses from .xiryu-cache beside MODEL and search on misses.
   --depth N       Maximum actions per path (default 32)
   --max-tuples N  Candidate tuples per search (default 10000)
-  --json          Emit xiryu-compose/v1 for full search or
-                  xiryu-compose-reachability/v1 for a reduced SAFE result
+  --json          Emit xiryu-compose/v1 for full search. Reduced SAFE results use
+                  xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
+                  with --incremental (checked_states counts fresh searches only).
   --graph         Export the reachable graph for one SAFE model with --json
 Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable,
 3 INCOMPLETE. A match requires two safe complete products."#,
     &[
         val(&["--strategy"]),
+        flag(&["--incremental"]),
         int(&["--depth"]),
         int(&["--max-tuples"]),
         flag(&["--json"]),
