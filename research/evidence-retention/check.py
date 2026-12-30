@@ -19,10 +19,10 @@ code_refs = ["payment.py#payment"]
 """
 DRIVER = """
 [contract.conformance]
-cmd = ["python3", "-B", "payment.py", "2"]
+cmd = [EXECUTABLE, "-B", "payment.py", "2"]
 obs = "payment_diff_obs.toml"
 plan = "plan.json"
-"""
+""".replace("EXECUTABLE", json.dumps(sys.executable, ensure_ascii=False))
 MISSING = {"exit_code", "grounding", "conformance_status", "shared_frontend",
            "assumptions", "stages"}
 

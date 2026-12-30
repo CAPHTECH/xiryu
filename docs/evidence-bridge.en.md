@@ -187,7 +187,7 @@ fields describe the model proof. The failing replay covers a finite Plan.
 
 Keep the report, original envelope and Plan for the same revision. Read individual
 check statuses and assumptions there. In this run, omitting execution permission
-exited 2 before producing an envelope. Both a changed retry limit and a harmless
+exited 2 before producing an envelope. A spec-only edit triggered `stale_verification_evidence`. Both an implementation-only change to the retry limit and a harmless
 parenthesis edit triggered `asymmetric_contract_drift`. Use the warning to select
 a check, then replay the current implementation to decide the case.
 

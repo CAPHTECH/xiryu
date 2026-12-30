@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -25,6 +25,7 @@ class Adoption(unittest.TestCase):
         rows = []
 
         def observe(*args):
+            self.decision_args = args
             row = decide(*args)
             rows.append(row)
             return row
@@ -125,6 +126,12 @@ jsonl = true
             success, baseline = self.reuse(impl)
             print(f"existing test: {time.perf_counter() - start:.3f}s")
             self.assertTrue(success)
+            # Check both fixtures invoke decide with identical inputs, separately
+            # from timing. The actual gates below still use the real dependencies.
+            audit = Mock()
+            with patch.dict(sys.modules, {"evidence": audit, "stdio_driver": Mock()}):
+                runpy.run_path(str(HERE / "driver.py"))["Decision"]().reset()
+            audit.decide.assert_called_once_with(*self.decision_args)
             self.freeze(baseline)
             self.gate(0, live=False, measure=True)
             self.gate(0, measure=True)
