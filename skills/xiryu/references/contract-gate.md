@@ -185,3 +185,16 @@ only the final decision from skipped to unknown leaves the original log valid
 Missing execution permission and an unresolved script path both give exit 2.
 The fixture checks one decision. Intermediate labels in the replay are annotated,
 and unobserved effects remain unchecked.
+
+## Check stored evidence
+
+Before interpreting an imported record, inspect the original contract report,
+envelope and Plan for the revision under review. Model-only and live passes had
+identical stored witnesses in the [codegraphen 0.20.0 replay](../../../research/evidence-retention/README.md).
+Even a runtime mismatch retained the model proof fields. Treat a drift warning
+as a review candidate and check the affected behavior directly.
+
+To reproduce the seven cases on Linux with an optional codegraphen 0.20.0
+installation, Git, CaDiCaL and a trusted release checkout, run
+`python3 -B research/evidence-retention/check.py` (exit 0). The experiment uses
+temporary stores. Other consumers and versions remain unchecked.
