@@ -418,6 +418,9 @@ fn lift_keeps_a_transient_business_failure_before_the_failing_guarantee() {
     let path = r.counterexample("service").unwrap();
     assert_eq!(path.len(), 2);
     p.replay(path).unwrap();
+    let later = r.counterexample("unexpected end").unwrap();
+    assert_eq!(later.len(), 3);
+    p.replay(later).unwrap();
 }
 
 #[test]

@@ -267,8 +267,9 @@ python3 -B research/compositional/history/replay.py
   on the concrete product. Both coarse models report VIOLATION (1). Splitting
   pending from approved recovers SAFE (0) in one and VIOLATION (1) in the other.
 - For [change impact](../../../research/composition-impact/README.md), omit
-  `--no-graph` with Git and codegraphen 0.20.0 to see the empty test selections.
-  Run all four cases either way. They catch both implementation and wiring errors.
+  `--no-graph` with Git and codegraphen 0.20.0 to check the empty test selections.
+  Both modes run all four tests. A missing tool or changed selection fails the
+  comparison (1), even if the regression tests behave as expected.
 - For [historical replay](../../../research/compositional/history/README.md),
   Git must contain both revisions and Cargo must build them offline. With tar
   installed the script compares rule-specific witnesses before and after the

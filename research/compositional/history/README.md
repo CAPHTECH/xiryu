@@ -20,6 +20,12 @@ python3 -B research/compositional/history/replay.py
 親版で反例が欠落し修正版で取り出せることまで再現すると終了値0。
 再生不能な反例、十分な予算の全探索との不一致、ビルド失敗などで実験は失敗する。
 
+このスクリプトは過去の2版専用。現行版では[既存の Rust テスト](../../../xiryu-forge-rs/src/compose/contracts/tests.rs)
+の `partial_fallback_keeps_each_failed_rule_of_the_same_owner` と
+`lift_keeps_a_transient_business_failure_before_the_failing_guarantee` を通常の
+`cargo test --workspace` で実行する。後者には1手目の業務規則に加え、2手目の保証違反も
+取り出して再生する検査を今回追加した。
+
 ## 条件と結果
 
 無関係な成分 background が初期2状態を持ち、先に tick を実行できる。

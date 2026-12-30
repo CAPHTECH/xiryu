@@ -104,15 +104,36 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-graph", action="store_true")
     options = parser.parse_args()
-    graph = not options.no_graph and shutil.which("codegraphen") and shutil.which("git")
+    graph = not options.no_graph
+    if graph:
+        try:
+            version = subprocess.check_output(["codegraphen", "--version"], text=True).strip()
+            if version != "codegraphen 0.20.0" or not shutil.which("git"):
+                raise ValueError(f"need Git and codegraphen 0.20.0, found {version}")
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(exc, file=sys.stderr)
+            graph = False
+    reproduced = graph or options.no_graph
     for name in ("baseline", "local", "guard", "refactor"):
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            prepare(repo, name, graph)
             analysis = {"graph": "not run"}
-            if graph and name != "baseline":
-                try:
-                    analysis = impact(repo)
-                except (OSError, ValueError, KeyError, TypeError) as exc:
-                    analysis = {"error": str(exc)}
+            try:
+                prepare(repo, name, graph)
+            except subprocess.CalledProcessError as exc:
+                analysis = {"error": str(exc)}
+                prepare(repo, name, False)
+            else:
+                if graph and name != "baseline":
+                    try:
+                        analysis = impact(repo)
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        analysis = {"error": str(exc)}
+            # Check the recorded selection only after running all four tests.
             print(json.dumps(dict(case=name, **analysis, **verify(repo, name))))
+            if graph and name != "baseline":
+                expected = [] if name == "guard" else ["Editor::step"]
+                if analysis.get("targets") != expected or analysis.get("selected") != []:
+                    reproduced = False
+    if not reproduced:
+        sys.exit("Impact comparison not reproduced. Use --no-graph for regression tests alone.")

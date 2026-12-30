@@ -1,12 +1,10 @@
 """M1. Run each Rust conformance case in a separate Linux process."""
 import json
-import os
 from pathlib import Path
 import re
 import statistics
 import subprocess
 import sys
-import tempfile
 
 CRATE = Path(__file__).resolve().parents[2] / "xiryu-forge-rs"
 GROUP = "compose::contracts::independent::"
@@ -14,16 +12,12 @@ GROUP = "compose::contracts::independent::"
 
 def trial(binary, method, count):
     case = f"{GROUP}scale::{method}{count}"
-    with tempfile.TemporaryFile() as stream:
-        pid = os.posix_spawn(binary, [binary, "--exact", case, "--nocapture"],
-                             os.environ, file_actions=[(os.POSIX_SPAWN_DUP2, stream.fileno(), 1)])
-        _, status, usage = os.wait4(pid, 0)
-        stream.seek(0)
-        output = stream.read().decode()
+    output = subprocess.check_output([binary, "--exact", case, "--nocapture"], text=True)
     sample = re.search(rf"{method} n={count} work=(\d+) ns=(\d+)", output)
-    if status or not sample or "1 passed" not in output:
+    peak = re.search(r"VmHWM:\s+(\d+) kB", output)
+    if not peak or not sample or "1 passed" not in output:
         raise RuntimeError(f"{case}: {output}")
-    return int(sample[1]), int(sample[2]), usage.ru_maxrss
+    return int(sample[1]), int(sample[2]), int(peak[1])
 
 
 def main():

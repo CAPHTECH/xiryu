@@ -167,29 +167,40 @@ fn replay_projected_failure() {
 mod scale {
     use super::*;
 
+    fn measure(check: fn(usize), n: usize) {
+        check(n);
+        // Read the post-exec high water mark in the test process. The Linux
+        // measurement script requires this line, ordinary Rust tests do not.
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            if let Some(peak) = status.lines().find(|line| line.starts_with("VmHWM:")) {
+                println!("{peak}");
+            }
+        }
+    }
+
     #[test]
     fn graph2() {
-        full(2);
+        measure(full, 2);
     }
     #[test]
     fn graph4() {
-        full(4);
+        measure(full, 4);
     }
     #[test]
     fn graph6() {
-        full(6);
+        measure(full, 6);
     }
     #[test]
     fn local2() {
-        local(2);
+        measure(local, 2);
     }
     #[test]
     fn local4() {
-        local(4);
+        measure(local, 4);
     }
     #[test]
     fn local6() {
-        local(6);
+        measure(local, 6);
     }
 
     #[test]
