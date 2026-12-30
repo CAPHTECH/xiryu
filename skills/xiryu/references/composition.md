@@ -63,8 +63,9 @@ Use `full` for consumers that expect the product schema or need its counts.
 ## Reuse required action paths
 
 Use `--incremental` for repeated required-action checks in a trusted working
-directory. It enables `--strategy auto` and conflicts with explicit
-`--strategy full` (exit 2). Without this flag, compose leaves the cache alone.
+directory. It enables `--strategy auto`. Any explicit `--strategy full`
+conflicts with `--incremental` (exit 2), even if followed by another strategy.
+Without `--incremental`, compose leaves the cache alone.
 
 From the repository root, run these commands on a fresh copy. The edit removes
 one requirement on c5 while keeping its four transitions.

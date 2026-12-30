@@ -92,7 +92,8 @@ class IncrementalComposition(unittest.TestCase):
     def test_cache_io_and_strategy_options(self):
         # Q5: explicit full conflicts in either order. A write failure preserves
         # the independent positive verdict without claiming a cache hit.
-        for flags in [("--incremental", "--strategy=full"), ("--strategy", "full", "--incremental")]:
+        for flags in [("--incremental", "--strategy=full"), ("--strategy", "full", "--incremental"),
+                      ("--strategy", "full", "--strategy", "auto", "--incremental")]:
             bad = self.cli(*flags)
             self.assertEqual((bad.returncode, bad.stdout), (2, ""))
         self.assertFalse(self.cache.parent.exists())
