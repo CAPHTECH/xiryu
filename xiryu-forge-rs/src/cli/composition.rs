@@ -5,7 +5,8 @@ use crate::compose::contracts::strategy_spec::{Reduction, Strategy};
 use crate::compose::contracts::{incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
-use crate::compose::{Limits, Product, Report, Status, Trace, Value};
+use crate::compose::refinement_spec::Refinement;
+use crate::compose::{refine, Limits, Product, Report, Status, Trace, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use xiryu_decl_ir::VarValues;
 
@@ -33,14 +34,14 @@ fn state_json(state: &State, columns: &Columns) -> Json {
             .collect(),
     )
 }
-fn witness(side: &Side, path: &Trace) -> Result<Json, String> {
-    side.model.replay(path)?;
+fn witness(model: &Product, columns: &Columns, path: &Trace) -> Result<Json, String> {
+    model.replay(path)?;
     Ok(Json::Array(
         path.iter()
             .map(|s| {
                 obj([
                     ("actions", strings(&s.actions)),
-                    ("state", state_json(&s.observations, &side.columns)),
+                    ("state", state_json(&s.observations, columns)),
                     ("violations", strings(s.violations.iter().map(|(_, n)| n))),
                 ])
             })
@@ -106,7 +107,7 @@ impl Side {
         }
         let violations = failures
             .into_iter()
-            .map(|(n, p)| Ok((n.clone(), witness(self, p)?)))
+            .map(|(n, p)| Ok((n.clone(), witness(&self.model, &self.columns, p)?)))
             .collect::<Result<_, String>>()?;
         let (status, blocked) = match &self.report.status {
             Status::Complete => ("Complete", vec![]),
@@ -164,7 +165,10 @@ impl Side {
                     rule.name.clone(),
                     divergence(path, &before, &guards, &groups, external_plan)?,
                 ));
-                broken.push((rule.name.clone(), witness(self, path)?));
+                broken.push((
+                    rule.name.clone(),
+                    witness(&self.model, &self.columns, path)?,
+                ));
             }
         }
         let mut lost = old.required();
@@ -192,7 +196,7 @@ impl Side {
                 blocked.push((
                     name.clone(),
                     obj([
-                        ("old_path", witness(old, path)?),
+                        ("old_path", witness(&old.model, &old.columns, path)?),
                         (
                             "divergence",
                             divergence(path, &after, &guards, &groups, external_plan)?,
@@ -226,7 +230,7 @@ impl Side {
             }
         }
         first
-            .map(|p| witness(self, p))
+            .map(|p| witness(&self.model, &self.columns, p))
             .transpose()
             .map(|v| v.unwrap_or(Json::Null))
     }
@@ -502,13 +506,84 @@ fn incremental_output(
     )))
 }
 
+fn refinement_output(
+    model: &Product,
+    columns: &Columns,
+    report: Refinement,
+    json: bool,
+) -> Result<(u8, String), String> {
+    let (result, code) = if report.violations.is_empty() {
+        ("SAFE", 0)
+    } else {
+        ("VIOLATION", 1)
+    };
+    let round_states = Json::Array(
+        report
+            .round_states
+            .into_iter()
+            .map(|n| Json::Int(n as i64))
+            .collect(),
+    );
+    let splits = Json::Array(
+        report
+            .splits
+            .into_iter()
+            .map(|s| {
+                obj([
+                    ("target", Json::Str(s.target)),
+                    ("owner", Json::Str(s.owner)),
+                    ("step", Json::Int(s.step as i64)),
+                    (
+                        "actions",
+                        Json::Array(s.actions.iter().map(strings).collect()),
+                    ),
+                ])
+            })
+            .collect(),
+    );
+    let violations = Json::Object(
+        report
+            .violations
+            .into_iter()
+            .map(|(name, path)| Ok((name, witness(model, columns, &path)?)))
+            .collect::<Result<_, String>>()?,
+    );
+    let output = if json {
+        let doc = obj([
+            ("schema", Json::Str("xiryu-compose-refinement/v1".into())),
+            ("result", Json::Str(result.into())),
+            ("exit_code", Json::Int(code.into())),
+            ("round_states", round_states),
+            ("splits", splits),
+            ("violations", violations),
+        ]);
+        doc.to_json_string() + "\n"
+    } else {
+        format!(
+            "Abstract states per round: {}\nSplits: {}\nConcrete violations: {}\n\
+             [xiryu] Result: {result}\n\
+             [xiryu] Scope: product safety and required action reachability (refinement)\n",
+            round_states.to_json_string(),
+            splits.to_json_string(),
+            violations.to_json_string()
+        )
+    };
+    Ok((code, output))
+}
+
+enum Mode {
+    Full,
+    Auto,
+    Incremental,
+    Refine,
+}
+
 fn evaluate(
     files: &[&str],
     limits: Limits,
     json: bool,
     graph: bool,
-    auto: bool,
-    reuse: bool,
+    mode: Mode,
 ) -> Result<(u8, String), String> {
     if graph && (!json || files.len() != 1) {
         return Err("--graph requires --json and one model".into());
@@ -530,14 +605,23 @@ fn evaluate(
                 return Err(format!("incomparable declared values for {key}"));
             }
         }
-    } else if (auto || reuse) && !graph && after.2.external_ops.is_empty() {
+    } else if !graph && after.2.external_ops.is_empty() {
         let error = |e| format!("{candidate}: {e}");
-        let output = if reuse && after.0.rules.is_empty() {
-            incremental_output(Path::new(candidate), &after.0, limits, json).map_err(error)?
-        } else {
-            reduce(&after.0, limits)
+        let (model, columns, _) = &after;
+        let output = match mode {
+            Mode::Refine if !model.rules.is_empty() => {
+                if let Some(report) = refine(model, limits).map_err(error)? {
+                    return refinement_output(model, columns, report, json);
+                }
+                None
+            }
+            Mode::Incremental if model.rules.is_empty() => {
+                incremental_output(Path::new(candidate), model, limits, json).map_err(error)?
+            }
+            Mode::Auto | Mode::Incremental => reduce(model, limits)
                 .map_err(error)?
-                .map(|r| reduced_output(r, json, None))
+                .map(|r| reduced_output(r, json, None)),
+            Mode::Full | Mode::Refine => None,
         };
         if let Some(text) = output {
             return Ok((0, text));
@@ -609,8 +693,8 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     };
     let mut json = false;
     let mut graph = false;
-    let mut auto = false;
-    let mut explicit_full = false;
+    let mut mode = Mode::Full;
+    let mut conflict = None;
     let mut reuse = false;
     let mut files = vec![];
     let mut i = 0;
@@ -621,14 +705,16 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
             "--json" if inline.is_none() => json = true,
             "--incremental" if inline.is_none() => reuse = true,
             "--strategy" => {
-                auto = match take_opt_val(args, &mut i, inline, flag)? {
-                    "full" => {
-                        explicit_full = true;
-                        false
-                    }
-                    "auto" => true,
-                    _ => return Err(CliErr::msg("--strategy: expected full or auto")),
+                let strategy = take_opt_val(args, &mut i, inline, flag)?;
+                mode = match strategy {
+                    "full" => Mode::Full,
+                    "auto" => Mode::Auto,
+                    "refine" => Mode::Refine,
+                    _ => return Err(CliErr::msg("--strategy: expected full, auto or refine")),
                 };
+                if strategy != "auto" {
+                    conflict = Some(strategy);
+                }
             }
             "--depth" | "--max-tuples" => {
                 let n = take_opt_val(args, &mut i, inline, flag)?
@@ -651,10 +737,15 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         }
         i += 1;
     }
-    if reuse && explicit_full {
-        return Err(CliErr::msg("--incremental conflicts with --strategy full"));
+    if reuse {
+        if let Some(strategy) = conflict {
+            return Err(CliErr::msg(format!(
+                "--incremental conflicts with --strategy {strategy}"
+            )));
+        }
+        mode = Mode::Incremental;
     }
-    evaluate(&files, limits, json, graph, auto, reuse).map_err(CliErr::msg)
+    evaluate(&files, limits, json, graph, mode).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {
