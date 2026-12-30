@@ -198,3 +198,13 @@ To reproduce the seven cases on Linux with an optional codegraphen 0.20.0
 installation, Git, CaDiCaL and a trusted release checkout, run
 `python3 -B research/evidence-retention/check.py` (exit 0). The experiment uses
 temporary stores. Other consumers and versions remain unchecked.
+
+## Compare the gate with stronger tests
+
+For a code-only change, check whether a direct boundary assertion would catch it.
+From a trusted release checkout with Git and CaDiCaL, run
+`python3 -B research/contract-gate-live/test_live.py -v` (outer OK, exit 0).
+Read the per-arm results. In [this checkout study](../../../research/contract-gate-live/README.md)
+the fixed-log gate missed C2 (PASS, exit 0). Live conformance and a direct test
+each detected it (exit 1). The combined gate caught four known anomalies but
+only one failed conformance. No TypeScript code or external effects were exercised.
