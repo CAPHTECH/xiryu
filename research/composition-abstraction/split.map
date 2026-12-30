@@ -1,0 +1,1 @@
+state := case (state == editing) -> editing | (state == pending) -> pending | (state == approved) -> approved
