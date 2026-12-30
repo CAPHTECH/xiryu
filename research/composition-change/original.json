@@ -1,0 +1,12 @@
+{
+  "components": {
+    "draft": {"domain": "state_machine", "spec": "draft.dsl"},
+    "site": {"domain": "state_machine", "spec": "site.dsl"}
+  },
+  "guards": {
+    "draft.reopen": {"site.state": "offline"},
+    "site.publish": {"draft.state": "approved"}
+  },
+  "require": ["draft.approve", "draft.reopen", "site.publish", "site.withdraw"],
+  "forbid": {"live_draft": {"draft.state": "editing", "site.state": "online"}}
+}
