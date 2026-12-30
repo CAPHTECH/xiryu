@@ -121,6 +121,38 @@ fn never_promote_a_cutoff() {
 }
 
 #[test]
+fn closed_contracts_match_the_full_graph_with_multiple_starts() {
+    // Q1-Q3: at most 16 states, 2 initial tuples and 4 outgoing edges per
+    // state. All four switches can only turn on, so BUDGET always suffices.
+    for ab in [None, Some(false), Some(true)] {
+        for bc in [None, Some(false), Some(true)] {
+            for pair in [None, Some(("a", "b")), Some(("b", "c"))] {
+                for filter in [None, Some(false), Some(true)] {
+                    let mut p = switches();
+                    p.domains[2].initial.push(1);
+                    if let Some(on) = filter {
+                        p.initial.push(("c.on".into(), Bool(on)));
+                    }
+                    for (i, key, guard) in [(0, "b.on", ab), (1, "c.on", bc)] {
+                        if let Some(on) = guard {
+                            p.domains[i].actions[0].guard.push((key.into(), Bool(on)));
+                        }
+                    }
+                    if let Some((x, y)) = pair {
+                        p.sync
+                            .push(vec![format!("{x}.start"), format!("{y}.start")]);
+                    }
+                    let full = p.graph_report(BUDGET).unwrap();
+                    assert!(matches!(full.status, Status::Complete | Status::Blocked(_)));
+                    // idle is never needed. Every enabled instance qualifies.
+                    assert_eq!(reduce(&p, BUDGET).unwrap().is_some(), full.safe(), "{p:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn every_pair_of_boolean_relations_matches_full_reachability() {
     // Q2-Q3: independent oracle is the complete graph, including loops and
     // nondeterministic steps. A blocked owner must trigger fallback.

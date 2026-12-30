@@ -52,8 +52,10 @@ product here has 4,096 reachable states. Depth and tuple limits apply to
 each search separately, including a fresh full search on fallback.
 
 The default `full` strategy returns `xiryu-compose/v1`. Auto also uses this
-full search for comparisons, graph export, external operations, forbidden
-patterns (including imported rules), or a projection covering all components.
+full search for comparisons, graph export, external operations, models without
+required actions, forbidden patterns (including imported rules), or a projection
+covering all components. A later fallback can discard work already done on
+smaller projections. Auto can cost more than full search.
 A blocked or unfinished projection likewise falls back. Only the full search
 can return BLOCKED, VIOLATION or INCOMPLETE. Invalid inputs still exit 2.
 Use `full` for consumers that expect the product schema or need its counts.
