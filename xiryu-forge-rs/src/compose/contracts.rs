@@ -2,6 +2,12 @@
 //! No assumption is used to restrict the transition system.
 use super::*;
 
+#[cfg(test)]
+mod strategy_conformance;
+mod strategy_impl;
+pub(crate) mod strategy_spec;
+pub(crate) use strategy_impl::reduce;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Obligation {
     /// Every reachable state satisfying this owner's assumptions meets its guarantees.
