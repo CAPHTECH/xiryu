@@ -5,6 +5,11 @@ pub mod contracts;
 pub mod import_impl;
 pub mod import_spec;
 pub mod progress;
+#[cfg(test)]
+mod refinement_conformance;
+mod refinement_impl;
+pub(crate) mod refinement_spec;
+pub(crate) use refinement_impl::refine;
 mod xry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

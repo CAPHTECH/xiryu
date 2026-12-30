@@ -1,0 +1,12 @@
+{
+  "components": {
+    "draft": {"domain": "state_machine", "spec": "concrete.dsl"},
+    "site": {"domain": "state_machine", "spec": "../composition-change/site.dsl"}
+  },
+  "guards": {
+    "draft.reopen": {"site.state": "offline"},
+    "site.publish": {"draft.state": "pending"}
+  },
+  "require": ["draft.submit"],
+  "forbid": {"live_draft": {"draft.state": "editing", "site.state": "online"}}
+}
