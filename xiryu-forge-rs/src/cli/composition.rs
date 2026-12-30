@@ -1,6 +1,8 @@
-//! Reachable labelled graphs with full state observations.
+//! Product graphs with full state observations and required action reachability.
 mod manifest;
 use super::{help_scan, split_flag, take_opt_val, CliErr, ExitCode, Json, Path};
+use crate::compose::contracts::reduce;
+use crate::compose::contracts::strategy_spec::{Reduction, Strategy};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::{Limits, Product, Report, Status, Trace, Value};
@@ -429,7 +431,39 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
-fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<(u8, String), String> {
+fn reduced_output(report: Reduction, json: bool) -> String {
+    let strategy = match report.strategy {
+        Strategy::Local => "local",
+        Strategy::Contracts => "contracts",
+    };
+    let checked_states = report.checked_states;
+    let required_actions = report.required_actions;
+    if json {
+        let doc = obj([
+            ("schema", Json::Str("xiryu-compose-reachability/v1".into())),
+            ("strategy", Json::Str(strategy.into())),
+            ("result", Json::Str("SAFE".into())),
+            ("exit_code", Json::Int(0)),
+            ("checked_states", Json::Int(checked_states as i64)),
+            ("required_actions", Json::Int(required_actions as i64)),
+        ]);
+        doc.to_json_string() + "\n"
+    } else {
+        format!(
+            "Required actions: {required_actions}, projected states checked: {checked_states}\n\
+             [xiryu] Result: SAFE\n\
+             [xiryu] Scope: required action reachability ({strategy})\n"
+        )
+    }
+}
+
+fn evaluate(
+    files: &[&str],
+    limits: Limits,
+    json: bool,
+    graph: bool,
+    auto: bool,
+) -> Result<(u8, String), String> {
     if graph && (!json || files.len() != 1) {
         return Err("--graph requires --json and one model".into());
     }
@@ -449,6 +483,10 @@ fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<(
             if !matches!(values, VarValues::Empty) && base.1.get(key) != after.1.get(key) {
                 return Err(format!("incomparable declared values for {key}"));
             }
+        }
+    } else if auto && !graph && after.2.external_ops.is_empty() {
+        if let Some(report) = reduce(&after.0, limits).map_err(|e| format!("{candidate}: {e}"))? {
+            return Ok((0, reduced_output(report, json)));
         }
     }
     let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
@@ -517,6 +555,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     };
     let mut json = false;
     let mut graph = false;
+    let mut auto = false;
     let mut files = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -524,6 +563,13 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         match flag {
             "--graph" if inline.is_none() => graph = true,
             "--json" if inline.is_none() => json = true,
+            "--strategy" => {
+                auto = match take_opt_val(args, &mut i, inline, flag)? {
+                    "full" => false,
+                    "auto" => true,
+                    _ => return Err(CliErr::msg("--strategy: expected full or auto")),
+                };
+            }
             "--depth" | "--max-tuples" => {
                 let n = take_opt_val(args, &mut i, inline, flag)?
                     .parse()
@@ -545,7 +591,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         }
         i += 1;
     }
-    evaluate(&files, limits, json, graph).map_err(CliErr::msg)
+    evaluate(&files, limits, json, graph, auto).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {

@@ -21,6 +21,43 @@ release admits a fourth. Reserve stock, charge, then release stock. Payment
 remains captured without inventory. Compare `model.violations.paid_without_stock`
 with `delta.added`. In reverse the same path appears in `delta.removed`.
 
+## Check required actions
+
+Use `--strategy auto` for a single model whose only obligations are required
+actions. For example, six independent [channels](../../../examples/composition/channels/independent.json)
+cycle through four phases each. From the repository root run
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+m=examples/composition/channels/independent.json
+"$x" compose --strategy auto --json "$m"                # SAFE, exit 0
+"$x" compose --strategy full --json "$m"                # INCOMPLETE, exit 3
+"$x" compose --max-tuples 30000 --json "$m"             # SAFE, exit 0
+"$x" compose --strategy auto --depth 0 --json "$m"      # INCOMPLETE, exit 3
+```
+
+Read `schema` first. A reduced success uses `xiryu-compose-reachability/v1`.
+Here `strategy` is `local`, `checked_states` is 24 and `required_actions` is 24.
+`result` is SAFE and `exit_code` is 0. Each action can occur on some path.
+This gives no single schedule containing all actions, progress guarantee,
+graph, implementation check or kernel proof.
+
+After validating the whole model and checking that every component can
+start, the checker takes each owner of required actions and includes all
+guard dependencies and synchronization partners transitively. Outside
+components can remain idle. If any of these checks needs multiple components,
+the reduced strategy is `contracts`. Counts sum the reachable states of
+these projections, including repeated work when they overlap. The complete
+product here has 4,096 reachable states. Depth and tuple limits apply to
+each search separately, including a fresh full search on fallback.
+
+The default `full` strategy returns `xiryu-compose/v1`. Auto also uses this
+full search for comparisons, graph export, external operations, forbidden
+patterns (including imported rules), or a projection covering all components.
+A blocked or unfinished projection likewise falls back. Only the full search
+can return BLOCKED, VIOLATION or INCOMPLETE. Invalid inputs still exit 2.
+Use `full` for consumers that expect the product schema or need its counts.
+
 ## Write a manifest
 
 ```json
@@ -276,4 +313,5 @@ python3 -B research/compositional/history/replay.py
   fix. This single known regression cannot predict savings on another project.
 
 These experiments exercise finite models and selected implementations.
-They add no CLI mode or kernel proof.
+The [automatic CLI strategy](#check-required-actions) reuses the Enabled
+projections with graph traversal. It does not persist cache entries.
