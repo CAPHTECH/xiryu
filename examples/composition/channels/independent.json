@@ -1,0 +1,18 @@
+{
+  "components": {
+    "c0": {"domain": "state_machine", "spec": "channel.dsl"},
+    "c1": {"domain": "state_machine", "spec": "channel.dsl"},
+    "c2": {"domain": "state_machine", "spec": "channel.dsl"},
+    "c3": {"domain": "state_machine", "spec": "channel.dsl"},
+    "c4": {"domain": "state_machine", "spec": "channel.dsl"},
+    "c5": {"domain": "state_machine", "spec": "channel.dsl"}
+  },
+  "require": [
+    "c0.advance0", "c0.advance1", "c0.advance2", "c0.advance3",
+    "c1.advance0", "c1.advance1", "c1.advance2", "c1.advance3",
+    "c2.advance0", "c2.advance1", "c2.advance2", "c2.advance3",
+    "c3.advance0", "c3.advance1", "c3.advance2", "c3.advance3",
+    "c4.advance0", "c4.advance1", "c4.advance2", "c4.advance3",
+    "c5.advance0", "c5.advance1", "c5.advance2", "c5.advance3"
+  ]
+}

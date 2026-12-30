@@ -46,6 +46,7 @@ SMOKE_TESTS = (
     "test_design_debt.DesignDebt.test_frontend_contract",
     "test_site",
     "test_composition",
+    "test_composition_strategy",
     "test_recovery",
     "test_interactions",
     "test_blind_interactions",
