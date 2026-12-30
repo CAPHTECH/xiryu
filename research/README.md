@@ -2,6 +2,8 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+[担当交代後の契約の再利用と費用](continuous-verification/protocol.md)は、通常テスト・平文の判断記録・機械検査を伴う契約を比較する事前計画です。採否は未判定です。
+
 これまでの結果を CI とエージェントでの使い方にまとめた[導入判断](../docs/dsfl-adoption.ja.md)があります。
 
 - [モデルに書いていない値の誤り](ignored-values/README.md) では、DSFL の検査が見逃した34件について、1回の実行の前後で値を比べる検査を試しました。追加の検出は0件で、29件は誤りが現れる入力や操作列を試していませんでした。

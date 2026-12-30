@@ -417,3 +417,20 @@ both models. Six cases detect it at step 3 under both (GUARD_FALSE, exit 1).
 Restoring the implementation yields CONFORMS (0). The extra invariant separately
 raises caught model weakenings from 3/8 to 6/8. Strict meta still exits 1.
 This example validates the procedure. Run the actual project's checks for its verdict.
+
+## Replay a known miss
+
+When a contract passes despite a suspected missing rejection, hold the implementation
+fixed and vary the Plan first. Run this regression from a built checkout:
+
+```sh
+python3 -B tests/test_payment_adequacy.py -v
+```
+
+Expect unittest OK (exit 0). The duplicate-accepting payment implementation passes
+the retry Plan (PASS, exit 0, `runtime_grounding=conformance`). Adding a second
+submission exposes GUARD_FALSE (FAIL, exit 1). Permitting that operation in the
+model hides the disagreement again. Removing the required retry observation gives
+ERROR (exit 2). Check individual stages when grounding is absent. The
+[controlled cases](../../../research/payment-adequacy/README.md) cover known changes
+and do not estimate detection on unseen defects.

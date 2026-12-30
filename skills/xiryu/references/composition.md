@@ -205,3 +205,21 @@ The correct driver yields CONFORMS (0) with 12 resets and 24 steps including
 CONFORMANCE_VIOLATED (1), GUARD_FALSE at step 3. This tests the observed
 serial paths. It does not cover hidden state, concurrent implementation
 schedules or histories that reach the same abstract state by other paths.
+
+## Review an intentional change
+
+When a new policy retires an old guarantee, compare both compositions even if each
+is SAFE. From a built checkout, replay the [editorial decision E1](../../../research/composition-change/README.md):
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-change
+"$x" compose --json "$d/original.json" "$d/reopened.json"
+```
+
+Expect CHANGED (exit 1). The third operation, `draft.reopen`, breaks the old
+`live_draft` prohibition. Check the approval record separately. E1 permits that
+change and still requires withdrawal to remain reachable. Run
+`python3 -B tests/test_composition_change.py` (OK, exit 0) for both fixed Plans
+and the mismatched drivers. These serial checks leave published content identity,
+atomicity and concurrent schedules unchecked.
