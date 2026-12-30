@@ -3,3 +3,4 @@ xiryu-kernel/target/
 xiryu-forge-rs/target/
 .claude/
 .codegraphen/
+.xiryu-cache/
