@@ -56,14 +56,56 @@ full search for comparisons, graph export, external operations, models without
 required actions, forbidden patterns (including imported rules), or a projection
 covering all components. A later fallback can discard work already done on
 smaller projections. Auto can cost more than full search.
-A blocked or unfinished projection likewise falls back. Only the full search
-can return BLOCKED, VIOLATION or INCOMPLETE. Invalid inputs still exit 2.
+A blocked or unfinished projection likewise falls back. With `auto`, only full
+search can return BLOCKED, VIOLATION or INCOMPLETE. Invalid inputs still exit 2.
 Use `full` for consumers that expect the product schema or need its counts.
+
+## Refine abstract counterexamples
+
+Use `compose --strategy refine` for a single model with forbidden patterns
+when many local states agree on the conditions in those patterns. This is
+separate from the standalone `refine` command. Try the two publication policies
+from the [abstraction experiment](../../../research/composition-abstraction/README.md).
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-abstraction
+"$x" compose --strategy refine --json "$d/approved.json"           # SAFE, exit 0
+"$x" compose --strategy refine --json "$d/pending.json"            # VIOLATION, exit 1
+"$x" compose --strategy refine --depth 0 --json "$d/pending.json"  # INCOMPLETE, exit 3
+```
+
+Read `schema` first. With `xiryu-compose-refinement/v1`, `round_states` counts
+reachable abstract states in each search. Each entry in `splits` explains a
+rejected candidate. It gives the `target` (`rule:NAME` or `require:OWNER.OP`),
+the `actions` grouped by step, the first infeasible `step` (starting at 1)
+and the `owner` whose states were separated.
+
+Both policies initially admit submit → publish → reject in the abstraction.
+With approval required, step 2 cannot run after submission. The checker
+separates pending and approved drafts, then searches again. Both rounds
+reach four abstract states (`[4, 4]`). The final `violations` map is empty.
+When publishing a pending draft is allowed, the same path replays on the
+original model. Inspect `violations.live_draft` for the concrete trace,
+including the initial state. The search took one round (`[4]`).
+
+Each component initially groups states by the truth of its forbidden
+conditions. The abstraction preserves all concrete steps but may allow
+extra ones. A failed replay triggers a split and a new search. SAFE requires
+a complete search without violations and a concrete path for each required
+action. VIOLATION gives a replayed trace per violated rule. Neither result
+establishes progress or implementation conformance.
+
+Comparisons, graph export, external operations and models without forbidden
+patterns use full search (`xiryu-compose/v1`). A blocked, contradictory or
+incomplete abstract search also falls back to full search. Depth and tuple
+limits apply separately to each round and to fallback. Repeated searches
+can cost more than full search. Invalid inputs still exit 2.
 
 ## Reuse required action paths
 
 Use `--incremental` for repeated required-action checks in a trusted working
-directory. It enables `--strategy auto`. Any explicit `--strategy full`
+directory. It enables `--strategy auto`. Any explicit `--strategy full` or `--strategy refine`
 conflicts with `--incremental` (exit 2), even if followed by another strategy.
 Without `--incremental`, compose leaves the cache alone.
 
