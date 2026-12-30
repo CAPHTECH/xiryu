@@ -1,0 +1,17 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "workflow",
+  "cases": [
+    {"id": "happy", "purpose": "required_path", "steps": [
+      {"action": "submit_order"}, {"action": "verify_idempotency"},
+      {"action": "authorize"}, {"action": "capture"}
+    ]},
+    {"id": "early", "purpose": "probe", "steps": [
+      {"action": "submit_order"}, {"action": "capture"}
+    ]},
+    {"id": "budget", "purpose": "probe", "steps": [
+      {"action": "submit_order"}, {"action": "verify_idempotency"},
+      {"action": "retry_auth"}, {"action": "retry_auth"}, {"action": "retry_auth"}
+    ]}
+  ]
+}

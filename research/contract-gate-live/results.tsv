@@ -1,0 +1,32 @@
+v1	A	0	0.028	OK
+v1	A+	0	0.028	OK
+v1	B	0	0.094	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS
+v1	D	0	0.112	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS	conformance=PASS
+C1_unauthorized_relaxation	A	0	0.029	OK
+C1_unauthorized_relaxation	A+	1	0.028	test_retry_budget
+C1_unauthorized_relaxation	B	1	0.095	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=REMOVED	judgment=TAMPERED	trace_check=CONFORMS
+C1_unauthorized_relaxation	D	1	0.113	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=REMOVED	judgment=TAMPERED	trace_check=CONFORMS	conformance=PASS
+C2_asymmetric_code_only	A	0	0.028	OK
+C2_asymmetric_code_only	A+	1	0.029	test_capture_too_early
+C2_asymmetric_code_only	B	0	0.092	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS
+C2_asymmetric_code_only	D	1	0.111	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS	conformance=FAIL	GUARD_FALSE
+C3_asymmetric_spec_only	A	0	0.027	OK
+C3_asymmetric_spec_only	A+	0	0.031	OK
+C3_asymmetric_spec_only	B	1	0.092	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=ADDED	judgment=SATISFIED	trace_check=CONFORMS
+C3_asymmetric_spec_only	D	1	0.112	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=ADDED	judgment=SATISFIED	trace_check=CONFORMS	conformance=PASS
+C4_log_schema_drift	A	0	0.029	OK
+C4_log_schema_drift	A+	0	0.029	OK
+C4_log_schema_drift	B	5	0.092	INVALID_TRACE	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=INVALID_TRACE
+C4_log_schema_drift	D	5	0.114	INVALID_TRACE	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=INVALID_TRACE	conformance=PASS
+C5_benign_refactor_noise	A	0	0.028	OK
+C5_benign_refactor_noise	A+	0	0.03	OK
+C5_benign_refactor_noise	B	0	0.089	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS
+C5_benign_refactor_noise	D	0	0.11	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS	conformance=PASS
+C6	A	0	0.028	OK
+C6	A+	1	0.03	test_retry_budget
+C6	B	0	0.09	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS
+C6	D	1	0.112	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS	conformance=FAIL	GUARD_FALSE
+C7	A	0	0.028	OK
+C7	A+	1	0.03	test_retry_budget
+C7	B	0	0.094	PASS	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS
+C7	D	1	0.111	FAIL	check=VERIFIED	capability=SATISFIED	structure=PASS	diff=MATCH	judgment=SATISFIED	trace_check=CONFORMS	conformance=FAIL	EFFECT_MISMATCH

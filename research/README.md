@@ -4,6 +4,12 @@
 
 [担当交代後の契約の再利用と費用](continuous-verification/protocol.md)は、通常テスト・平文の判断記録・機械検査を伴う契約を比較する事前計画です。採否は未判定です。
 
+[変更依頼の独立レビュー](independent-interpretation/protocol.md)では、平文と操作列の比較条件を定めました。人による回答時間と採否は未確認です。
+
+関連する再現例では、[決済の見逃し](payment-adequacy/README.md)、[記事公開の要件変更](composition-change/README.md)、[合成と部分観測の限界](composition-limits/README.md)、[既存テストと実装照合の費用](contract-adoption/README.md)を個別に調べています。いずれも担当交代の比較には含めません。
+
+[決済実装を再実行する比較](contract-gate-live/README.md)と[証跡の取込後の差](evidence-retention/README.md)では、固定ログの限界と変更後に再検査する理由を調べています。
+
 これまでの結果を CI とエージェントでの使い方にまとめた[導入判断](../docs/dsfl-adoption.ja.md)があります。
 
 - [モデルに書いていない値の誤り](ignored-values/README.md) では、DSFL の検査が見逃した34件について、1回の実行の前後で値を比べる検査を試しました。追加の検出は0件で、29件は誤りが現れる入力や操作列を試していませんでした。

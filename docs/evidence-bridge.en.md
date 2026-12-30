@@ -176,6 +176,21 @@ Observed comparison on `hg_evidence.witness_json` (11/11 rows verified, plus `co
 
 Consumers that require `grounding`, stage provenance, plugin metadata, or trust assumptions **must retain the original `xiryu-contract-evidence/v1` (or `xiryu-evidence/v1`) envelope** alongside the store. External persistence and verifier-agnostic promotion are tracked in `CAPHTECH/codegraphen#1`.
 
+### Follow-up with codegraphen 0.20.0
+
+The [payment replay](../research/evidence-retention/README.md) compares contract
+reports and envelopes from xiryu 0.15.0 with the stored witness for one function.
+The model-only pass and the pass with live conformance produced identical
+`witness_json` objects. A failed implementation check yielded `VIOLATION` with
+`kernel_certified=true` and `scope_kind=unbounded_proof` still present. Those
+fields describe the model proof. The failing replay covers a finite Plan.
+
+Keep the report, original envelope and Plan for the same revision. Read individual
+check statuses and assumptions there. In this run, omitting execution permission
+exited 2 before producing an envelope. A spec-only edit triggered `stale_verification_evidence`. Both an implementation-only change to the retry limit and a harmless
+parenthesis edit triggered `asymmetric_contract_drift`. Use the warning to select
+a check, then replay the current implementation to decide the case.
+
 ## 4. Root `xiryu-contract.toml` `[contract.meta]` Dogfooding Status
 
 `[contract.meta]` is enabled **without waivers** only on the two root contracts that currently pass `xiryu meta` cleanly with exit `0`:

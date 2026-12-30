@@ -1,0 +1,16 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "workflow",
+  "cases": [
+    {
+      "id": "planned_but_not_attempted",
+      "purpose": "required_path",
+      "steps": [
+        {"action": "include_mode"},
+        {"action": "bind_action"},
+        {"action": "plan_action"},
+        {"action": "all_unrun"}
+      ]
+    }
+  ]
+}

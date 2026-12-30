@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+[map]
+state = "$.phase"
+auth_ok = "$.auth_ok"
+auth_retries = "$.auth_retries"
+idempotency_checked = "$.idempotency_checked"
