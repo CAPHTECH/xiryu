@@ -231,15 +231,18 @@ pub(crate) const COMPOSE: Cmd = cmd(
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
 require, forbid and external. Full search observes all state variables.
-  --strategy MODE full (default) or auto. For one model with required actions,
-                  no forbidden patterns, no external actions and no --graph,
-                  auto tries to establish SAFE by checking projections. It uses
-                  full search otherwise. Limits apply separately to each search.
-  --incremental   Implies auto and conflicts with --strategy full. Replay cached
+  --strategy MODE full (default), auto or refine. For one model without external
+                  actions or --graph, auto tries projections for required actions
+                  with no forbidden patterns. With forbidden patterns, refine
+                  checks an abstraction and splits states on spurious paths.
+                  Both fall back to full search. Limits apply per search.
+  --incremental   Implies auto and conflicts with full and refine. Replay cached
                   witnesses from .xiryu-cache beside MODEL and search on misses.
   --depth N       Maximum actions per path (default 32)
   --max-tuples N  Candidate tuples per search (default 10000)
-  --json          Emit xiryu-compose/v1 for full search. Reduced SAFE results use
+  --json          Emit xiryu-compose/v1 for full search. Refinement results use
+                  xiryu-compose-refinement/v1 with round counts, splits and
+                  concrete violation traces. Reduced reachability SAFE results use
                   xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
                   with --incremental (checked_states counts fresh searches only).
   --graph         Export the reachable graph for one SAFE model with --json
