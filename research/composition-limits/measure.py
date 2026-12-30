@@ -104,7 +104,10 @@ def editorial(path):
     assert report["old"]["safe"] and not report["model"]["safe"]
     trace = report["delta"]["regressions"]["violations"]["live_draft"]
     assert [s["actions"] for s in trace] == [[], ["draft.approve"], ["site.publish"], ["draft.reopen"]]
-    # Replay each transition on the independent E1 graph (same guards, no ban).
+    # Replay on the other manifest with the same guards and no ban.
+    e1_input = json.loads((EDITOR / "reopened.json").read_text(encoding="utf8"))
+    separate_input = json.loads(separate.read_text(encoding="utf8"))
+    assert e1_input == {**separate_input, "forbid": {}}
     e1, _, _ = compose("--graph", EDITOR / "reopened.json")
     graph = e1["model"]["graph"]
     assert graph["initial"] == [trace[0]["state"]]

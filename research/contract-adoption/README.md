@@ -22,7 +22,7 @@ python3 -B research/contract-adoption/test_adoption.py -v
   `test_planned_case_that_never_ran_is_skipped` の入力は、計画が `later`、試行が `first`。
   既存テストは status と runtime の双方を検査し、操作列をモデルに照合する。
   [専用ドライバー](driver.py)は reset 時に同じ入力で `decide` を1回だけ実行し、
-  返った操作列の先頭4件を順に照合する。最終状態には実際の status を使う。
+  返った操作列の先頭4件を順に照合する。5件目以降に余分なイベントがあってもこの Plan では検出できない。最終状態には実際の status を使う。
   [観測](obs.toml)は状態名に限定し、runtime やフラグは検査しない。
 - **[Q2] 固定ログはいつの記録か。** 各実行の開始時に既存テストが返した変更前の操作列と status から
   一度だけ `fixed.jsonl` を作り、変更後も同じファイルを使う。

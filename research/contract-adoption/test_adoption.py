@@ -1,4 +1,5 @@
 """#476. Reuse a real decision test, then replay fixed and freshly computed evidence."""
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -113,7 +114,12 @@ jsonl = true
                               + code, encoding="utf-8")
             shutil.copy(REPO / "examples/conformance/payment/stdio_driver.py", self.cwd)
             impl = self.cwd / "evidence.py"
-            original = (REPO / api / "evidence.py").read_text(encoding="utf-8")
+            source = (REPO / api / "evidence.py").read_bytes()
+            digest = hashlib.sha256(source).hexdigest()
+            print("evidence.py SHA-256:", digest)
+            if digest not in (HERE / "README.md").read_text(encoding="utf-8"):
+                print("Source differs from the recorded run", file=sys.stderr)
+            original = source.decode("utf-8")
             impl.write_text(original, encoding="utf-8")
             start = time.perf_counter()
             success, baseline = self.reuse(impl)
