@@ -237,3 +237,42 @@ serialization. A missing graph after a cutoff leaves the edge count unknown.
 Adding synchronization changes the allowed histories and can hide a violation.
 The final projection illustrates the loss of a distinction when only the public
 site is observed. It does not establish equivalence under partial observation.
+
+## Evaluate local checks
+
+Use these [checkout experiments](../../../research/compositional/README.md) to
+decide whether a product search can be reduced. Run from a trusted, built Linux
+checkout with Rust, Python 3.11+ and CaDiCaL. Each command exits 0 when the
+expected outcomes, including the negative controls, are reproduced.
+
+```sh
+python3 -B research/compositional/measure.py
+(cd xiryu-forge-rs && cargo test --release --test compositional_changes -- --nocapture --test-threads=1)
+python3 -B research/composition-abstraction/check.py
+python3 -B research/composition-impact/check.py --no-graph
+python3 -B research/compositional/history/replay.py
+```
+
+- For independent components with product initial states and no shared guards,
+  synchronization or cross-component rules, Rust `compose::contracts::Cache`
+  can check reachability of each required action locally. Use the CLI for a
+  complete graph. Its graph traversal can establish blockage even when the Rust
+  fallback (`Product::check`, enumerating histories) hits a tuple limit.
+  An incomplete search alone never establishes safety.
+- For [interacting components and edits](../../../research/compositional/changes.md),
+  check each assumption against its environment. Compare a warm cache with an
+  empty one and a complete product. The ten revisions agree where complete.
+  Reuse counts alone do not establish a speedup.
+- [Replay abstract violations](../../../research/composition-abstraction/README.md)
+  on the concrete product. Both coarse models report VIOLATION (1). Splitting
+  pending from approved recovers SAFE (0) in one and VIOLATION (1) in the other.
+- For [change impact](../../../research/composition-impact/README.md), omit
+  `--no-graph` with Git and codegraphen 0.20.0 to see the empty test selections.
+  Run all four cases either way. They catch both implementation and wiring errors.
+- For [historical replay](../../../research/compositional/history/README.md),
+  Git must contain both revisions and Cargo must build them offline. With tar
+  installed the script compares rule-specific witnesses before and after the
+  fix. This single known regression cannot predict savings on another project.
+
+These experiments exercise finite models and selected implementations.
+They add no CLI mode or kernel proof.

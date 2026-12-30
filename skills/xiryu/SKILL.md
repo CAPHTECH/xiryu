@@ -11,6 +11,7 @@ When another agent takes over a change, [recheck inherited decisions](references
 For a passing replay, [check which cases were exercised](references/adequacy-review.md#replay-a-known-miss).
 For changes across components, [compare the old guarantees with the new composition](references/composition.md#review-an-intentional-change)
 and [check exploration limits](references/composition.md#check-exploration-limits).
+Before replacing a product search with local checks or reusing results, [compare the evidence on the same model](references/composition.md#evaluate-local-checks). Keep the full tests when change coverage is unknown.
 Before adding a driver, [compare existing tests, saved logs and live checks](references/contract-gate.md#replay-an-existing-test-against-the-current-implementation).
 For code-only changes, [compare the gate with stronger tests](references/contract-gate.md#compare-the-gate-with-stronger-tests).
 When triaging a drift warning, [verify what survived evidence import](references/contract-gate.md#check-stored-evidence).
