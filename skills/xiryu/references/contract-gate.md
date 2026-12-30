@@ -14,7 +14,7 @@ Every check preserves its own `Assurance`, `Scope`, and `unmodeled` disclosure i
 
 ## Manifest format (`xiryu-contract.toml`, schema `xiryu-contract/v1`)
 
-Place `xiryu-contract.toml` at the repository root (or pass its path to `xiryu contract check PATH`). Relative paths resolve relative to the directory containing the manifest. Unknown keys and missing required files fail closed (exit 2).
+Place `xiryu-contract.toml` at the repository root (or pass its path to `xiryu contract check PATH`). Manifest file fields such as `spec`, `obs`, `plan` and `log` resolve relative to the manifest directory. Arguments inside `conformance.cmd` pass through unchanged. For example, Python resolves a relative script argument against the directory where you invoked xiryu. Use an absolute script path when the caller may change directories. Unknown keys and missing required files fail closed (exit 2).
 
 ```toml
 schema = "xiryu-contract/v1"
@@ -170,3 +170,18 @@ For Break-glass emergency privilege operations, CI/CD release governance, and th
   - Pair `trace check` with WORM audit log storage, mandatory access proxies, and `trace attest` to detect unlogged or mock bypasses.
 - **Third-party audit proof bundle**: export with `check --proof-bundle DIR SPEC.xry` and re-verify solver-free / AI-free using `xiryu-kernel` only (`check --recheck-bundle --manifest-sha256 HEX --kernel PATH --json --evidence BUNDLE_DIR` -> `unsat_drat_kernel_rechecked`, exit `0`).
 - **Honest audit boundary (non-compliance claim)**: these controls do **not** guarantee legal compliance with SOC 2, ISO 27001, or PCI-DSS. `--recheck-bundle` certifies **only** UNSAT of the saved CNF formulas under the pinned manifest SHA-256 — not spec-to-CNF soundness, producer authenticity, `init` non-vacuity, spec-to-code equivalence, or absence of unlogged bypasses.
+
+## Replay an existing test against the current implementation
+
+When an existing test already exercises the decision, compare its cost and
+observations with a dedicated driver before adopting a runtime gate. From a built
+checkout with CaDiCaL, run `python3 -B research/contract-adoption/test_adoption.py -v`.
+It executes a trusted local fixture in a temporary directory (OK, exit 0).
+
+In the [API audit example](../../../research/contract-adoption/README.md), changing
+only the final decision from skipped to unknown leaves the original log valid
+(PASS, exit 0). The existing assertion and the live driver both catch it
+(conformance FAIL, exit 1 at step 4). Restoring the implementation restores PASS.
+Missing execution permission and an unresolved script path both give exit 2.
+The fixture checks one decision. Intermediate labels in the replay are annotated,
+and unobserved effects remain unchecked.

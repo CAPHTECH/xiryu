@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+hidden = ["included", "bound", "planned", "attempted", "conflict", "complete_match", "left_only", "right_only", "missing", "differs"]
+
+[map]
+state = "$.state"

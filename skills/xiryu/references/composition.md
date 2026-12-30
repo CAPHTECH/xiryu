@@ -223,3 +223,17 @@ change and still requires withdrawal to remain reachable. Run
 `python3 -B tests/test_composition_change.py` (OK, exit 0) for both fixed Plans
 and the mismatched drivers. These serial checks leave published content identity,
 atomicity and concurrent schedules unchecked.
+
+## Check exploration limits
+
+Before raising limits on a product of many components, check which combinations
+must actually be possible. On Linux with a release build and CaDiCaL, run
+`python3 -B research/composition-limits/measure.py` from the checkout. It exits 0
+after checking 15 trials and a counterexample. Six independent four-phase
+components reach TupleLimit (INCOMPLETE, exit 3) with the default budget and
+finish with 4,096 states and 24,576 edges at `--max-tuples 30000` (SAFE, exit 0).
+The [measurements](../../../research/composition-limits/README.md) include graph
+serialization. A missing graph after a cutoff leaves the edge count unknown.
+Adding synchronization changes the allowed histories and can hide a violation.
+The final projection illustrates the loss of a distinction when only the public
+site is observed. It does not establish equivalence under partial observation.
