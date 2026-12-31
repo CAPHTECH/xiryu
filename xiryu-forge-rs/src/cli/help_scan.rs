@@ -438,10 +438,13 @@ Serial test plans (xiryu-test-plan/v1) of a declarative spec. SPEC is a .dsl of 
   generate --compose MODEL --out DIR [--depth N] [--max-tuples N]
       Write a protocol spec and a plan for a SAFE product (see xiryu compose)
   generate --compose MODEL --against OLD --observe OWNER [--refusals] [--suggest-observations]
-           --out DIR [--depth N] [--max-tuples N]
+           [--shortest-common] --out DIR [--depth N] [--max-tuples N]
       Repeat --observe for a joint view. Recover hidden steps of one distinguishing
       history and write one strict probe each in DIR/old and DIR/model. Both products
       must be SAFE, deterministic and have unique resets. No driver runs.
+      --shortest-common searches both directions for the fewest shared requests,
+      counting hidden steps. NoCommonDifference means this search was exhausted.
+      CommonLimit means --max-tuples stopped it before a conclusion.
       Exit 3 if no difference, no shared replay path or a search limit is reached.
   compare --domain DOMAIN [--retain FILE] ORIGINAL CANDIDATE SPEC OBS
       Name cases and property checks CANDIDATE drops; --retain writes CANDIDATE with them
@@ -468,6 +471,7 @@ Exit 0 done, 2 error, 3 hold for review; generate passes on the exit code of an 
         val(&["--observe"]),
         flag(&["--refusals"]),
         flag(&["--suggest-observations"]),
+        flag(&["--shortest-common"]),
         val(&["--out"]),
         val(&["--depth"]),
         val(&["--max-tuples"]),

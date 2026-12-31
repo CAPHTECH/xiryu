@@ -35,7 +35,11 @@ To target one difference between two SAFE products, add
 `--against OLD --observe OWNER` and optionally `--refusals` or
 `--suggest-observations`. [Replay one difference](composition.md#replay-one-difference)
 describes the shared sequence, the separate `old/` and `model/` plans and
-when generation stops without a plan.
+when generation stops without a plan. Add
+[`--shortest-common`](composition.md#find-the-shortest-shared-input) to
+search both directions for a shortest shared input, counting hidden steps.
+NoCommonDifference and CommonLimit both exit 3. Only the former exhausts
+the search for the chosen view.
 
 ## Compare targets
 

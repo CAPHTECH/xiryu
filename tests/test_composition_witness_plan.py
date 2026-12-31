@@ -184,3 +184,97 @@ serve(lambda: None, step, lambda: state)
         impossible = self.stock("impossible", source, initial={"v.reserved": True})
         self.assertIn("old: no admissible initial state", self.generate(impossible, good, "--observe=v", code=2))
         self.assertIn("model: no admissible initial state", self.generate(good, impossible, "--observe=v", code=2))
+
+    def test_shortest_common_looks_past_an_unshared_operation(self):
+        # #514. The added operation wins the visible comparison, but the
+        # original operation pair exposes an independently replayable change.
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        old = self.stock("old", source)
+        changed = source.replace("release: reserved", "release: false").replace(
+            "forbid false", "action extra: not reserved => next.reserved\nforbid false")
+        model = self.stock("model", changed)
+        default = self.generate(old, model, "--observe=v", code=3)
+        self.assertEqual(default["reason"], "NoCommonPath")
+        for a, b, side in [(old, model, "old"), (model, old, "model")]:
+            self.out = self.root / ("out-" + side)
+            doc = self.generate(a, b, "--observe=v", "--shortest-common")
+            self.assertEqual(doc["only_in"], side)
+            self.assertEqual(doc["actions"], [["v.reserve"], ["v.release"]])
+            self.assertEqual([f["state"]["v.reserved"] for f in doc["witness"]], [False, True, False])
+            for version in ("old", "model"):
+                report = self.drive(version, f"""
+state = dict(v_reserved=False)
+def step(action):
+    if action == "v_release" and {version != side}:
+        return "rejected", None
+    state["v_reserved"] = action == "v_reserve"
+    return "applied", None
+serve(lambda: None, step, lambda: state)
+""")
+                self.assertEqual(report["stats"]["rejected"], int(version != side))
+
+    def test_common_refusal_and_suggested_owners(self):
+        flags = ("--shortest-common", "--observe=draft")
+        self.assertEqual(self.generate(OLD, NEW, *flags, code=3)["reason"], "NoCommonDifference")
+        refused = self.generate(OLD, NEW, *flags, "--refusals")
+        self.assertEqual(refused["witness"][-1]["outcome"], "refused")
+        self.assertEqual(refused["only_in"], "old")
+        self.assertEqual(refused["actions"], [["draft.approve"], ["site.publish"], ["draft.reopen"]])
+        self.out = self.root / "suggested"
+        extra = self.generate(OLD, NEW, *flags, "--suggest-observations")
+        self.assertEqual((extra["owners"], extra["only_in"]), (["draft", "site"], "model"))
+        self.assertEqual(extra["actions"], refused["actions"])
+        self.assertIn("--shortest-common", run_xiryu(*PLAN, "--help").stdout)
+        self.assertEqual(run_xiryu(*PLAN, "--compose", str(OLD), "--shortest-common",
+                                   "--out", str(self.root / "wrong")).returncode, 2)
+
+    def test_common_exhaustion_does_not_assert_equivalence(self):
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        a = self.stock("a", source)
+        b = self.stock("b", source.replace("forbid false", "action extra: true => next.reserved\nforbid false"))
+        for extra in [(), ("--refusals",)]:
+            report = self.generate(a, b, "--observe=v", "--shortest-common", *extra, code=3)
+            self.assertEqual(report["reason"], "NoCommonDifference")
+
+    def test_common_search_cutoff_is_not_exhaustion(self):
+        # A visible tick synchronizes hidden clocks of periods two and three.
+        # Four tuples per graph suffice, the paired history has period six.
+        (self.root / "v.xry").write_text(
+            "mode bmc\nsteps 3\nvar on\ninit not on\naction tick: true => not next.on\nforbid false\n")
+        paths = []
+        for name, end in [("two", "x and not next.x and not next.y"),
+                          ("three", "(x and not next.x and next.y) or (y and not next.x and not next.y)")]:
+            clock = ("mode bmc\nsteps 3\nvar x\nvar y\ninit not x and not y\n"
+                     f"action turn: true => (not x and not y and next.x and not next.y) or ({end})\nforbid false\n")
+            paths.append(self.stock(name, clock, components={"v": "v.xry", "h": name + ".xry"},
+                                    sync=[["v.tick", "h.turn"]], require=["v.tick"]))
+        for cap, reason in [(1, "ProductLimit"), (5, "CommonLimit"), (6, "NoCommonDifference")]:
+            result = self.generate(*paths, "--observe=v", "--shortest-common", f"--max-tuples={cap}", code=3)
+            self.assertEqual(result["reason"], reason)
+
+    def test_common_refusal_narrows_the_other_side_before_the_next_request(self):
+        # Old starts with both requests disabled. Both versions can then
+        # visit "only a" followed by "only b". On model, refusing a means
+        # we must already be in "only b", so b cannot also be refused.
+        (self.root / "v.xry").write_text(
+            "mode bmc\nsteps 3\nvar on\ninit not on\naction a: true => not next.on\n"
+            "action b: true => not next.on\nforbid false\n")
+        paths = []
+        for name, start in [("old", "not x"), ("model", "x")]:
+            hidden = (f"mode bmc\nsteps 3\nvar x\nvar y\ninit {start} and not y\n"
+                      "action advance: not y => (not x and next.x and not next.y) or "
+                      "(x and not next.x and next.y)\nforbid false\n")
+            paths.append(self.stock(name, hidden, components={"h": name + ".xry", "v": "v.xry"},
+                                    guards={"v.a": {"h.x": True}, "v.b": {"h.y": True}},
+                                    require=["v.a", "v.b"]))
+        common = ("--shortest-common", "--observe=v")
+        self.assertEqual(self.generate(*paths, *common, code=3)["reason"], "NoCommonDifference")
+        doc = self.generate(*paths, *common, "--refusals")
+        self.assertEqual((doc["only_in"], doc["actions"]), ("old", [["v.a"], ["v.b"]]))
+        self.assertEqual([f["outcome"] for f in doc["witness"]], ["initial", "refused", "refused"])
+
+        # Including h distinguishes the resets without sending a request.
+        self.out = self.root / "initial"
+        reset = self.generate(*paths, *common, "--observe=h")
+        self.assertEqual(reset["actions"], [])
+        self.assertEqual(len(reset["witness"]), 1)
