@@ -81,3 +81,22 @@ PY
 full は候補上限で INCOMPLETE。auto と refine はどちらも 5 回の抽象探索
 （到達状態数 4、8、12、16、16）で参照と同じ SAFE になった。
 分割ごとに探索がやり直されるので、一回あたりの候補上限から総費用は決められない。
+
+## 同じモデルで分割を再利用する（M12、#498）
+
+上の追加確認と同じモデルを使う。M12 のバイナリをビルドし、上のスクリプトの
+`for mode` から後を次の内容に置き換える。各実行は別プロセスで、同じ一時ディレクトリを使う。
+
+```python
+    for mode in ("reference", "refine", "refine-cached", "refine-cached"):
+        run, ns, kib = measure(path, mode, 30000 if mode == "reference" else 10000)
+        print(mode, run["result"], run.get("round_states"), run.get("reused"), ns, kib)
+        assert run["result"] == "SAFE"
+```
+
+明示 refine と refine-cached の初回は、上と同じ 5 回の抽象探索で SAFE（終了 0）。
+2 回目は c0 と draft の分割を再利用し、16 状態の抽象探索 1 回で SAFE となった。
+候補上限を 30000 にした全探索と判定が一致した。この例で減ったのは探索の反復回数で、
+読み込みや再検査を含む実行時間の短縮を保証しない。
+[公開条件を変えた例](../../skills/xiryu/references/composition.md#reuse-refined-partitions)では
+保存した分割が候補上限内に収まらず、初期分割からやり直す場合もある。

@@ -128,13 +128,66 @@ incomplete abstract search also falls back to full search. Depth and tuple
 limits apply separately to each round and to fallback. Repeated searches
 can cost more than full search. Invalid inputs still exit 2.
 
+## Reuse refined partitions
+
+Choose `compose --strategy refine-cached` in a trusted working directory
+when you repeatedly check a model with forbidden patterns and see the same
+splits. It starts the next search with any compatible local partitions.
+Try the publication example in a temporary directory from the repository root.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=$(mktemp -d)
+mkdir "$d/model" "$d/composition-change"
+cp research/composition-abstraction/concrete.dsl "$d/model/"
+cp research/composition-change/site.dsl "$d/composition-change/"
+m="$d/model/policy.json"
+cp research/composition-abstraction/approved.json "$m"
+"$x" compose --strategy refine-cached --json "$m"                 # SAFE (0), [4, 4]
+"$x" compose --strategy refine-cached --json "$m"                 # SAFE (0), [4]
+"$x" compose --strategy refine-cached --json --max-tuples 8 "$m"  # SAFE (0), [4]
+cp research/composition-abstraction/pending.json "$m"
+"$x" compose --strategy refine-cached --json --max-tuples 14 "$m" # VIOLATION (1), [6]
+"$x" compose --strategy refine-cached --json --max-tuples 13 "$m" # VIOLATION (1), [4]
+```
+
+On completion, `xiryu-compose-refinement-cached/v1` adds `reused` to
+the [refinement fields](#refine-abstract-counterexamples). It lists owners
+whose saved partitions were used in the completed attempt. The first run
+splits draft states. The second reports `reused: ["draft"]` and checks four
+abstract states in one round. Changing the publication guard still lets
+the checker use the draft partition. It now replays the concrete violation
+on the **current** model. Read `violations.live_draft` for the three actions.
+
+If the saved partitions prevent completion, the checker retries fresh
+refinement before falling back to full search. At 13 tuples the fresh
+attempt succeeds with `reused: []`. Counts and splits describe only the
+completed attempt. Each search gets the original limits. Extra attempts
+can increase total cost. A hit does not guarantee a speedup.
+
+Only this strategy reads or replaces
+`.xiryu-cache/<manifest filename>.partitions.json` beside the model.
+The file contains local fingerprints and block numbers indexed by private
+state. A hit requires a matching engine version and local domain. The
+partition must preserve every current forbidden test and distinguish more
+states than the initial grouping. The checker rebuilds the product, searches
+again and verifies concrete paths for required actions and reported violations.
+Missing, incompatible or malformed entries are ignored. Delete the file to
+start fresh. Only completed SAFE or VIOLATION reports can update the file.
+A write failure warns on stderr and preserves the verdict.
+
+Comparisons, graph export, external operations and models without forbidden
+patterns use full search without accessing this file. On full fallback
+read `xiryu-compose/v1`. Use `--strategy refine` for ordinary refinement
+without a cache.
+
 ## Reuse required action paths
 
 Use `--incremental` for repeated required-action checks in a trusted working
 directory. It enables the projection checks of `--strategy auto` and keeps
-full search for forbidden patterns. Any explicit `--strategy full` or `--strategy refine`
-conflicts with `--incremental` (exit 2), even if followed by another strategy.
-Without `--incremental`, compose leaves the cache alone.
+full search for forbidden patterns. Explicit `full`, `refine` and `refine-cached`
+conflict with `--incremental` (exit 2), even if followed by another strategy.
+Only `--incremental` accesses the required-action cache.
 
 From the repository root, run these commands on a fresh copy. The edit removes
 one requirement on c5 while keeping its four transitions.
