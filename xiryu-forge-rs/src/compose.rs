@@ -242,6 +242,14 @@ impl Product {
         Ok(plan)
     }
 
+    fn violations(&self, observations: &BTreeMap<String, Value>) -> Vec<(Kind, String)> {
+        self.rules
+            .iter()
+            .filter(|r| matches(observations, &r.forbidden))
+            .map(|r| (r.kind.clone(), r.name.clone()))
+            .collect()
+    }
+
     fn step(&self, state: Vec<usize>, actions: Vec<String>) -> Step {
         let mut observations = BTreeMap::new();
         for (d, &s) in self.domains.iter().zip(&state) {
@@ -249,12 +257,7 @@ impl Product {
                 observations.insert(format!("{}.{name}", d.name), values[s]);
             }
         }
-        let violations = self
-            .rules
-            .iter()
-            .filter(|r| matches(&observations, &r.forbidden))
-            .map(|r| (r.kind.clone(), r.name.clone()))
-            .collect();
+        let violations = self.violations(&observations);
         Step {
             actions,
             observations,

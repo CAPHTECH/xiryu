@@ -7,7 +7,9 @@ use crate::compose::contracts::{impact, incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::refinement_spec::Refinement;
-use crate::compose::{cached_refine, refine, Limits, Product, Report, Status, Trace, Value};
+use crate::compose::{
+    cached_refine, recheck, refine, Limits, Product, Report, Status, Trace, Value,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use xiryu_decl_ir::VarValues;
@@ -58,6 +60,29 @@ struct Side {
     external: ExternalActionPlan,
 }
 
+#[derive(Default)]
+struct Regressions {
+    broken: Vec<(String, Json)>,
+    lost: BTreeSet<String>,
+    violations: Vec<(String, Json)>,
+    blocked: Vec<(String, Json)>,
+}
+
+impl Regressions {
+    fn into_json(self) -> (Json, Json) {
+        (
+            obj([
+                ("violations", Json::Object(self.broken)),
+                ("blocked", strings(&self.lost)),
+            ]),
+            obj([
+                ("violations", Json::Object(self.violations)),
+                ("blocked", Json::Object(self.blocked)),
+            ]),
+        )
+    }
+}
+
 type State = BTreeMap<String, Value>;
 // None distinguishes initial states from edges, including self loops.
 type Edge<'a> = (Option<&'a State>, &'a [String], &'a State);
@@ -88,8 +113,8 @@ impl Side {
     fn complete(&self) -> bool {
         matches!(self.report.status, Status::Complete | Status::Blocked(_))
     }
-    fn required(&self) -> BTreeSet<String> {
-        self.model
+    fn required(model: &Product) -> BTreeSet<String> {
+        model
             .domains
             .iter()
             .flat_map(|d| {
@@ -139,11 +164,11 @@ impl Side {
         &self,
         old: &Side,
         external_plan: Option<&ExternalActionPlan>,
-    ) -> Result<(Json, Json), String> {
+    ) -> Result<Regressions, String> {
         let mut violations = vec![];
         let mut blocked = vec![];
         let before = old.report.prefixes.iter().map(edge).collect();
-        let guards = old.guards();
+        let guards = Self::guards(&old.model);
         let groups = old.model.operation_groups()?;
         let already_failed: BTreeSet<_> = old
             .report
@@ -173,7 +198,7 @@ impl Side {
                 ));
             }
         }
-        let mut lost = old.required();
+        let mut lost = Self::required(&old.model);
         if let Status::Blocked(names) = &old.report.status {
             for name in names {
                 lost.remove(name);
@@ -186,7 +211,7 @@ impl Side {
         }
         if !lost.is_empty() {
             let after = self.report.prefixes.iter().map(edge).collect();
-            let guards = self.guards();
+            let guards = Self::guards(&self.model);
             let groups = self.model.operation_groups()?;
             for name in &lost {
                 let path = old
@@ -207,16 +232,12 @@ impl Side {
                 ));
             }
         }
-        Ok((
-            obj([
-                ("violations", Json::Object(broken)),
-                ("blocked", strings(&lost)),
-            ]),
-            obj([
-                ("violations", Json::Object(violations)),
-                ("blocked", Json::Object(blocked)),
-            ]),
-        ))
+        Ok(Regressions {
+            broken,
+            lost,
+            violations,
+            blocked,
+        })
     }
 
     // Graph exploration is breadth first. The first unmatched edge has
@@ -277,8 +298,8 @@ impl Side {
         ]))
     }
 
-    fn guards(&self) -> BTreeMap<String, crate::compose::Pattern> {
-        self.model
+    fn guards(model: &Product) -> BTreeMap<String, crate::compose::Pattern> {
+        model
             .domains
             .iter()
             .flat_map(|d| {
@@ -342,36 +363,46 @@ fn divergence(
     Err("regression witness also replays on the other side".into())
 }
 
-fn compare(old: &Side, new: &Side) -> Result<Json, String> {
-    let rules = |side: &Side| {
-        side.model
+fn compare(
+    old: &Product,
+    external: &ExternalActionPlan,
+    old_graph: Option<&Side>,
+    new: &Side,
+) -> Result<Json, String> {
+    let rules = |model: &Product| {
+        model
             .rules
             .iter()
             .map(|r| (r.name.clone(), r.forbidden.clone()))
             .collect::<BTreeMap<_, _>>()
     };
-    let (a, b) = (rules(old), rules(new));
+    let (a, b) = (rules(old), rules(&new.model));
     let changed: BTreeSet<_> = a
         .keys()
         .chain(b.keys())
         .filter(|k| a.get(*k) != b.get(*k))
         .collect();
-    let (before, after) = (old.required(), new.required());
+    let (before, after) = (Side::required(old), Side::required(&new.model));
     let mut affected = BTreeSet::new();
-    let added = new.extra(old, &mut affected)?;
-    let removed = old.extra(new, &mut affected)?;
+    // Reuse preserves reachable states and actions, so no old obligation can regress.
+    let (added, removed) = match old_graph {
+        Some(side) => (
+            new.extra(side, &mut affected)?,
+            side.extra(new, &mut affected)?,
+        ),
+        None => (Json::Null, Json::Null),
+    };
     if changed.is_empty() && before == after && added == Json::Null && removed == Json::Null {
         return Ok(Json::Null);
     }
-    let (left, right) = (old.guards(), new.guards());
+    let (left, right) = (Side::guards(old), Side::guards(&new.model));
     let guards: BTreeSet<_> = left
         .keys()
         .chain(right.keys())
         .filter(|k| left.get(*k) != right.get(*k))
         .collect();
-    let groups = |side: &Side| side.model.sync.iter().cloned().collect::<BTreeSet<_>>();
-    let combined_ext: BTreeSet<String> = old
-        .external
+    let groups = |model: &Product| model.sync.iter().cloned().collect::<BTreeSet<_>>();
+    let combined_ext: BTreeSet<String> = external
         .external_ops
         .union(&new.external.external_ops)
         .cloned()
@@ -379,15 +410,22 @@ fn compare(old: &Side, new: &Side) -> Result<Json, String> {
     let external_plan = (!combined_ext.is_empty()).then_some(ExternalActionPlan {
         external_ops: combined_ext,
     });
-    let (regressions, divergences) = new.regressions(old, external_plan.as_ref())?;
+    let (regressions, divergences) = match old_graph {
+        Some(side) => new.regressions(side, external_plan.as_ref())?,
+        None => Regressions::default(),
+    }
+    .into_json();
     let mut impact_fields = vec![
         ("first_divergence".into(), divergences),
         ("changed_guards".into(), strings(guards)),
         ("affected_actions".into(), strings(&affected)),
-        ("sync_changed".into(), Json::Bool(groups(old) != groups(new))),
+        (
+            "sync_changed".into(),
+            Json::Bool(groups(old) != groups(&new.model)),
+        ),
         (
             "initial_filter_changed".into(),
-            Json::Bool(old.model.initial != new.model.initial),
+            Json::Bool(old.initial != new.model.initial),
         ),
     ];
     if let Some(plan) = &external_plan {
@@ -719,7 +757,35 @@ fn evaluate(
     }
     let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
     let old = baseline.zip(before).map(explore).transpose()?;
-    let new = explore((candidate, after))?;
+    let old_complete = old.as_ref().is_none_or(Side::complete);
+    let previous = old
+        .as_ref()
+        .map(Side::summary)
+        .transpose()?
+        .unwrap_or(Json::Null);
+    let (new, delta) = if let Some(mut old) = old {
+        if recheck(&old.model, &after.0, &mut old.report).map_err(error)? {
+            let (model, columns, external) = after;
+            let new = Side {
+                model,
+                report: old.report,
+                columns,
+                external,
+            };
+            let delta = compare(&old.model, &old.external, None, &new)?;
+            (new, delta)
+        } else {
+            let new = explore((candidate, after))?;
+            let delta = if old_complete && new.complete() {
+                compare(&old.model, &old.external, Some(&old), &new)?
+            } else {
+                Json::Null
+            };
+            (new, delta)
+        }
+    } else {
+        (explore((candidate, after))?, Json::Null)
+    };
     if can_reduce
         && matches!(mode, Mode::Auto)
         && !new.model.rules.is_empty()
@@ -732,11 +798,7 @@ fn evaluate(
             return Ok((0, impact_output(report, json)));
         }
     }
-    let complete = new.complete() && old.as_ref().is_none_or(Side::complete);
-    let delta = match &old {
-        Some(a) if complete => compare(a, &new)?,
-        _ => Json::Null,
-    };
+    let complete = new.complete() && old_complete;
     let (result, code) = if !complete {
         ("INCOMPLETE", 3)
     } else if delta != Json::Null {
@@ -745,7 +807,7 @@ fn evaluate(
         ("BLOCKED", 1)
     } else if !new.report.safe() {
         ("VIOLATION", 1)
-    } else if old.is_some() {
+    } else if baseline.is_some() {
         ("MATCH", 0)
     } else {
         ("SAFE", 0)
@@ -756,11 +818,6 @@ fn evaluate(
             fields.push(("graph".into(), new.graph()?));
         }
     }
-    let previous = old
-        .as_ref()
-        .map(Side::summary)
-        .transpose()?
-        .unwrap_or(Json::Null);
     let mut lines = vec![];
     if json {
         lines.push(
@@ -775,7 +832,7 @@ fn evaluate(
             .to_json_string(),
         );
     } else {
-        if old.is_some() {
+        if baseline.is_some() {
             lines.push(format!("Old: {}", previous.to_json_string()));
         }
         lines.push(format!("Model: {}", current.to_json_string()));

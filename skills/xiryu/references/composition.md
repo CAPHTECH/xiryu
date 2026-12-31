@@ -389,6 +389,47 @@ step has no actions. Violations never prune exploration.
 
 The explicit product has no kernel proof. It covers only the declared model.
 
+## Compare changed requirements
+
+Run `compose OLD MODEL` to see whether a change affects reachable behavior,
+requirements or both. For example, add a rule forbidding all captured payments
+without changing any operation.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=$(mktemp -d)
+cp examples/composition/{checkout.json,stock.xry,payment.xry} "$d/"
+python3 - "$d" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+doc = json.loads((d / "checkout.json").read_text())
+doc["forbid"]["no_payment"] = {"payment.paid": True}
+(d / "revised.json").write_text(json.dumps(doc))
+PY
+"$x" compose --json "$d/checkout.json" "$d/revised.json"  # CHANGED (1)
+"$x" compose --json "$d/revised.json"                     # VIOLATION (1)
+```
+
+Both summaries cover three states. Only `old.safe` is true.
+`delta.changed_rules` lists `no_payment`. Both `added` and `removed` are null.
+Read `model.violations.no_payment` for the reserve and charge steps. The
+new rule fails, but no previously satisfied rule regressed.
+
+Within a comparison the CLI can reuse the complete baseline graph, including
+one with blocked actions. This requires matching component and state layouts,
+public values, initial conditions, operation names and synchronization.
+For each operation group with changed guards or transitions, the CLI checks
+the ordered successor states at every reachable private state. When they all
+agree, it reuses the paths and checks the candidate rules and required
+actions again. Otherwise it explores the candidate independently. A cutoff
+on the baseline also requires a separate candidate search.
+
+This is automatic for all comparison strategies. It creates no cache,
+does not increase either search budget and keeps `xiryu-compose/v1`.
+The report has no reuse indicator. MATCH does not rule out edits to
+unreachable transitions. Compare model files separately to audit those edits.
+See the [comparison measurements](../../../research/composition-strategies/M15.md).
+
 ## Compose declarative requirements
 
 Use [system.toml](../../../examples/composition/system.toml) with CaDiCaL and
