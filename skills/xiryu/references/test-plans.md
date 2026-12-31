@@ -814,7 +814,8 @@ list. A matching method name alone cannot establish a contract.
   assignment for `__setitem__`. They take a prepared subject and may mutate it. Other
   operations have null python and assumption fields.
 - The shared `plan` is an ordinary fixed plan with one shortest available
-  input sequence per bound action ending in that action. Multiple items
+  input sequence per bound action with a coverage gap. Each sequence
+  ends in the corresponding action. Multiple items
   may refer to one case. Without a probe it uses the same bounded model
   search described below. With a probe it reuses sampled sequences, so a
   case can reproduce a gap already seen. Check the driver binding and the
