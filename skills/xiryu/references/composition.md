@@ -60,11 +60,27 @@ Auto can cost more than full search. Invalid inputs still exit 2.
 
 ## Retry a tuple limit automatically
 
+Choose a starting strategy for a single model with forbidden patterns.
+
+| Situation | Start with | Reason |
+| --- | --- | --- |
+| Small product or a concrete graph needed | `full` | Direct exploration avoids retries. |
+| Unknown structure and no cache wanted | `auto` | Preserve a completed full report and try other searches after a tuple cutoff. |
+| Independent groups, especially after local edits | `impact` | Search the dependency scopes directly and revalidate unchanged scopes. |
+| Many states agree on forbidden conditions and refinement previously needed splits | `refine-cached` | Reuse compatible partitions across runs. |
+
+The [M14 measurements](../../../research/composition-strategies/M14.md)
+show the cost of unsuccessful attempts. A cached run can still take as
+long as a fresh one. When the result is INCOMPLETE, inspect the cutoff
+and increase the relevant limit if feasible before drawing conclusions.
+
 For a single model with forbidden patterns (including imported rules),
 `--strategy auto` starts with full search. If that search reaches
 `TupleLimit`, auto tries [refinement](#refine-abstract-counterexamples)
-with the same limits. This retry excludes comparisons, graph export,
-external operations and `--incremental`. A depth cutoff alone never triggers it.
+with the same limits. If refinement is inconclusive, auto tries the
+[dependency scopes](#recheck-affected-requirements) with those limits and
+no cache access. Neither retry applies to comparisons, graph export,
+external operations or `--incremental`. A depth cutoff alone never triggers them.
 
 ```sh
 x=xiryu-forge-rs/target/release/xiryu
@@ -75,12 +91,13 @@ d=research/composition-abstraction
 "$x" compose --strategy auto --json --max-tuples 10 "$d/pending.json"   # INCOMPLETE (3)
 ```
 
-Read `schema` before interpreting the result. A completed retry returns
+Read `schema` before interpreting the result. A completed refinement returns
 `xiryu-compose-refinement/v1`. Its `round_states` counts only abstract
-searches. The first full search still costs time and memory. If refinement
-cannot finish or cannot establish all required actions, auto keeps the
-original `xiryu-compose/v1` report, including any partial violation traces.
-The verdict stays INCOMPLETE (3). A retry error instead exits 2.
+searches. A successful final retry returns SAFE (0) with
+`xiryu-compose-impact/v1`, fresh scopes in `checked`, empty `reused` and
+zero `validated_states`. These counts exclude the earlier attempts. If both
+retries are inconclusive, auto keeps the original `xiryu-compose/v1` report,
+including partial violation traces, and INCOMPLETE (3). A retry error exits 2.
 Each split starts another search with its own budget, so `--max-tuples`
 does not cap total work. When you expect the concrete search to run out
 of tuples, use `--strategy refine` to try the abstraction first. It took
@@ -209,6 +226,8 @@ doc["components"]["log"] = "stock.xry"
 doc["require"].append("log.reserve")
 p.write_text(json.dumps(doc))
 PY
+"$x" compose --strategy full --max-tuples 5 --json "$m"  # INCOMPLETE (3)
+"$x" compose --strategy auto --max-tuples 5 --json "$m"  # SAFE (0), 5 fresh, no cache
 "$x" compose --strategy impact --json "$m"  # SAFE (0), 5 checked, 0 validated
 "$x" compose --strategy impact --json "$m"  # SAFE (0), 0 checked, 5 validated
 python3 - "$m" <<'PY'
@@ -237,7 +256,8 @@ for fresh searches and `reused` for revalidated scopes. Both list `owners`,
 log states need a fresh search after adding `log.release`. Removing the guard
 produces the full witness `stock.reserve → payment.charge → stock.release`.
 
-Only reduced SAFE can update `.xiryu-cache/<MODEL basename>.impact.json`
+Only reduced SAFE under explicit `--strategy impact` can update
+`.xiryu-cache/<MODEL basename>.impact.json`
 beside the model. The CLI checks every component has a feasible start.
 For matching projected models, engine version and limits, it checks saved
 states and distances against current starts, every enabled transition,

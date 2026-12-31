@@ -235,9 +235,10 @@ require, forbid and external. Full search observes all state variables.
                   Comparisons, external actions and --graph always use full.
                   Without forbidden patterns, auto tries projections for required
                   actions and falls back to full. With forbidden patterns, auto
-                  runs full first and retries with refine only on TupleLimit.
-                  An inconclusive retry keeps the original full report.
-                  With forbidden patterns, impact checks each dependency scope
+                  runs full first. Only on TupleLimit does it try refine, then
+                  impact if refine is inconclusive. If neither finishes, auto
+                  keeps the original full report. Neither retry uses a cache.
+                  With forbidden patterns, explicit impact checks each scope
                   by revalidating a cached graph or searching with the same
                   limits per scope. Only a projected SAFE result updates
                   .xiryu-cache/<MODEL basename>.impact.json beside MODEL.
@@ -252,7 +253,7 @@ require, forbid and external. Full search observes all state variables.
                   Read failures count as misses. Write failures only warn.
                   Each split or retry starts a new search with the same limits,
                   so total runtime can increase.
-  --incremental   Implies auto without the refinement retry. Conflicts with full,
+  --incremental   Implies auto without either retry. Conflicts with full,
                   impact, refine and refine-cached. Replay cached witnesses from
                   .xiryu-cache beside MODEL and search on misses.
   --depth N       Maximum actions per path (default 32)
@@ -266,6 +267,7 @@ require, forbid and external. Full search observes all state variables.
                   Impact SAFE results use xiryu-compose-impact/v1 with checked
                   and reused scopes. checked_states and validated_states count
                   fresh and revalidated states, including overlaps per scope.
+                  These counts exclude earlier full and refinement searches.
                   Reduced reachability SAFE results use
                   xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
                   with --incremental (checked_states counts fresh searches only).
