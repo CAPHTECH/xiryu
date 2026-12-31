@@ -9,6 +9,11 @@ mod observation_conformance;
 mod observation_impl;
 pub(crate) mod observation_spec;
 pub(crate) use observation_impl::compare_observed;
+#[cfg(test)]
+mod suggestion_conformance;
+mod suggestion_impl;
+pub(crate) mod suggestion_spec;
+pub(crate) use suggestion_impl::suggest_observations;
 pub mod progress;
 #[cfg(test)]
 mod recheck_conformance;
