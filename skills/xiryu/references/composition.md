@@ -548,6 +548,65 @@ CONFORMANCE_VIOLATED (1), GUARD_FALSE at step 3. This tests the observed
 serial paths. It does not cover hidden state, concurrent implementation
 schedules or histories that reach the same abstract state by other paths.
 
+## Replay one difference
+
+Use a paired plan when a comparison found a difference and you can drive
+both versions through the same operations. From a checkout with a release
+build and CaDiCaL, run the following against the disposable editorial drivers.
+The final two commands deliberately test the opposite implementation.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-change
+out=$(mktemp -d)/pair
+"$x" test plan generate --compose "$d/reopened.json" --against "$d/original.json" \
+  --observe draft --refusals --out "$out"
+replay_editor() {
+  side="$out/$1"
+  "$x" conformance --domain protocol "$side/model.dsl" "$side/obs.toml" \
+    --plan "$side/plan.json" --json --cmd "$2"
+}
+replay_editor old "python3 -B $d/editor.py"
+replay_editor model "python3 -B $d/editor.py --reopen-live"
+replay_editor old "python3 -B $d/editor.py --reopen-live"
+replay_editor model "python3 -B $d/editor.py"
+```
+
+Generation emits `xiryu-compose-plan/v1` with GENERATED (0). In the
+`witness`, only the old version can approve and then refuse reopening.
+The full `actions` list restores the intervening publication. Each directory
+contains a protocol, observation map, action mapping and one bound
+`strict_probe` for those same three requests. Check each mapping and keep
+each plan with its own files. Generation runs no driver.
+
+| Plan | Driver | Expected replay |
+|---|---|---|
+| old | original | CONFORMS (0), one rejection |
+| model | reopened | CONFORMS (0), no rejections |
+| old | reopened | CONFORMANCE_VIOLATED (1), GUARD_FALSE at step 3 |
+| model | original | CONFORMANCE_VIOLATED (1), ENABLED_REJECTED at step 3 |
+
+Repeat `--observe` for a joint view. Use `--refusals` to observe failed
+attempts and `--suggest-observations` to try additional owners if needed.
+`owners` gives the final view and `only_in` the side admitting the witness.
+The generator selects one shortest visible witness, then finds a shortest
+sequence for that witness using only whole operation groups declared by
+both versions. A difference at reset needs no requests. The other version
+can diverge earlier in the sequence. Drivers must handle hidden requests
+and report the full state. This checks just one serial case per version.
+
+Both products must be comparable, complete, SAFE and suitable for the
+deterministic protocol with a single reset. The generator checks the
+selected steps and replay budget before writing into a new directory.
+BLOCKED or VIOLATION exits 1. Invalid input, unsupported protocols and
+existing output paths give errors (2). INCOMPLETE (3) produces no plan.
+Read `reason` for NoDifference, NoCommonPath, ProductLimit, PairLimit,
+CandidateLimit or LiftLimit. NoCommonPath concerns the selected witness
+only. Another difference could have a shared path. In addition to the
+comparison limits, `--max-tuples` separately bounds distinct pairs of
+internal state and witness position during recovery, including reset and
+completion.
+
 ## Review an intentional change
 
 When a new policy retires an old guarantee, compare both compositions even if each

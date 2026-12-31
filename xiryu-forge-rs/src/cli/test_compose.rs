@@ -1,5 +1,6 @@
 //! `xiryu test plan generate --compose`: a complete deterministic product as a protocol spec with a plan that requests
-//! every action in every reachable state.
+//! every action in every reachable state or replays one shared distinguishing sequence.
+pub(super) mod witness;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -115,9 +116,9 @@ impl Product {
         Ok((lines.join("\n") + "\n", format!("schema = \"xiryu-obs/v1\"\n[map]\n{map}")))
     }
 
-    /// A case per reachable state and action. The parsed protocol is checked against the product on the way,
+    /// A case per reachable state and action, or one fixed sequence. The parsed protocol is checked against the product on the way,
     /// refused requests included.
-    fn cases(&self, p: &mut Planned) -> Result<Vec<Json>, ConfErr> {
+    fn cases(&self, p: &mut Planned, sequence: Option<&[Vec<String>]>) -> Result<Vec<Json>, ConfErr> {
         let m = &mut p.model;
         let vars: Vec<Option<usize>> = self.fields.iter().map(|(_, n)| m.names.vars.iter().position(|v| v == n)).collect();
         let acts: Vec<Option<usize>> = self.actions.iter().map(|(n, _)| m.names.actions.iter().position(|a| a == n)).collect();
@@ -133,45 +134,70 @@ impl Product {
         }
         m.renew();
         let mut search = MAX_CHECKS;
+        let mut advance = |s: &Vec<u32>, a: usize, cost: u64, i: usize| {
+            let act = acts[a];
+            let name = &self.actions[a].0;
+            let to = edges.get(&(show(m, s), a));
+            let next = m.aside(&mut search, |m| m.successors(act, s))?;
+            if next.iter().map(|n| show(m, n)).collect::<Vec<_>>().iter().ne(to) {
+                return ConfErr::fail(format!("generated transition mismatch for {name}"));
+            }
+            // What a conforming, fully observed target costs. Each fresh case pays for its whole path.
+            let before = m.left();
+            let enabled = (|| {
+                m.charge(cost)?;
+                let enabled = m.can_fire(act, s)?;
+                Ok(enabled == !next.is_empty() && (!enabled || m.step_ok(act, s, &next[0])?))
+            })();
+            match enabled {
+                Ok(true) => {}
+                Ok(false) => return ConfErr::fail(format!("generated replay mismatch for {name}")),
+                Err(e) => {
+                    let e: crate::conformance::Stop = e;
+                    let (ConfErr::Limit(_, why) | ConfErr::Msg(why)) = e.into() else { return ConfErr::fail("plan replay stopped") };
+                    return ConfErr::fail(format!("plan replay at product/{i}/{name}: {why}"));
+                }
+            }
+            Ok(to.cloned().zip(next.into_iter().next()).map(|(to, n)| (to, n, before - m.left())))
+        };
+        let probe = |id: String, path: &[usize]| {
+            let steps = path.iter().map(|&a| obj(vec![("action", text(self.actions[a].0.clone()))])).collect();
+            obj(vec![("id", text(id)), ("purpose", text("strict_probe")), ("steps", Json::Array(steps))])
+        };
+        if let Some(groups) = sequence {
+            if groups.len() > MAX_DEPTH {
+                return ConfErr::fail("product exceeds plan limits");
+            }
+            let mut state = first;
+            let mut path = vec![];
+            for (i, group) in groups.iter().enumerate() {
+                let a = self.actions.iter().position(|(_, ops)| ops == group)
+                    .ok_or_else(|| ConfErr::msg("unknown witness operation group"))?;
+                // One continuous case. A refused request leaves the state unchanged.
+                if let Some((_, next, _)) = advance(&state, a, 0, i)? {
+                    state = next;
+                }
+                path.push(a);
+            }
+            return Ok(vec![probe("product/witness".into(), &path)]);
+        }
+
         let mut seen = HashSet::from([key(&self.start)]);
         let mut queue: Vec<(Vec<u32>, Vec<usize>, u64)> = vec![(first, vec![], 0)];
         let mut cases = vec![];
         let mut i = 0;
         while let Some((s, prefix, cost)) = queue.get(i).cloned() {
-            for (a, &act) in acts.iter().enumerate() {
+            for a in 0..acts.len() {
                 let name = &self.actions[a].0;
                 if cases.len() >= MAX_EPISODES || prefix.len() >= MAX_DEPTH {
                     return ConfErr::fail("product exceeds plan limits");
                 }
-                let to = edges.get(&(show(m, &s), a));
-                let next = m.aside(&mut search, |m| m.successors(act, &s))?;
-                if next.iter().map(|n| show(m, n)).collect::<Vec<_>>().iter().ne(to) {
-                    return ConfErr::fail(format!("generated transition mismatch for {name}"));
-                }
-                // What a conforming, fully observed target costs. Each fresh case pays for its whole path.
-                let before = m.left();
-                let enabled = (|| {
-                    m.charge(cost)?;
-                    let enabled = m.can_fire(act, &s)?;
-                    Ok(enabled == !next.is_empty() && (!enabled || m.step_ok(act, &s, &next[0])?))
-                })();
-                match enabled {
-                    Ok(true) => {}
-                    Ok(false) => return ConfErr::fail(format!("generated replay mismatch for {name}")),
-                    Err(e) => {
-                        let e: crate::conformance::Stop = e;
-                        let (ConfErr::Limit(_, why) | ConfErr::Msg(why)) = e.into() else { return ConfErr::fail("plan replay stopped") };
-                        return ConfErr::fail(format!("plan replay at product/{i}/{name}: {why}"));
-                    }
-                }
+                let successor = advance(&s, a, cost, i)?;
                 let path = [&prefix[..], &[a]].concat();
-                let steps = path.iter().map(|&a| obj(vec![("action", text(self.actions[a].0.clone()))])).collect();
-                cases.push(obj(vec![
-                    ("id", text(format!("product/{i}/{name}"))), ("purpose", text("strict_probe")), ("steps", Json::Array(steps)),
-                ]));
-                if let (Some(to), Some(n)) = (to, next.into_iter().next()) {
-                    if seen.insert(to.clone()) {
-                        queue.push((n, path, before - m.left()));
+                cases.push(probe(format!("product/{i}/{name}"), &path));
+                if let Some((to, n, paid)) = successor {
+                    if seen.insert(to) {
+                        queue.push((n, path, paid));
                     }
                 }
             }
@@ -198,9 +224,29 @@ pub(super) fn generate(model: &str, out: &str, depth: Option<&str>, tuples: Opti
     }
     let graph = at(&doc, &["model", "graph"])?;
     let product = Product::read(graph)?;
+    let suite = prepare(&product, graph, None)?;
+    suite.write(Path::new(out))?;
+    let done = obj(vec![("states", at(&doc, &["model", "states"])?.clone()), ("edges", int(product.edges.len())), ("cases", int(suite.count))]);
+    Ok((0, done.to_json_string() + "\n"))
+}
+
+struct Suite {
+    count: usize,
+    files: [(&'static str, String); 4],
+}
+
+impl Suite {
+    fn write(&self, folder: &Path) -> Result<(), ConfErr> {
+        std::fs::create_dir(folder).and_then(|()| {
+            self.files.iter().try_for_each(|(name, text)| std::fs::write(folder.join(name), text))
+        }).map_err(|e| ConfErr::msg(format!("cannot write {}: {}", folder.display(), crate::py_text::py_strerror(&e))))
+    }
+}
+
+fn prepare(product: &Product, graph: &Json, sequence: Option<&[Vec<String>]>) -> Result<Suite, ConfErr> {
     let (spec, obs) = product.protocol(at(graph, &["domains"])?)?;
     let mut p = planned("protocol", Source { text: &spec, base: None, name: Some("model.dsl") }, (&obs, "obs.toml"))?;
-    let cases = product.cases(&mut p)?;
+    let cases = product.cases(&mut p, sequence)?;
     let count = cases.len();
     let inputs = Json::Object(p.domain.identity.iter().map(|(k, v)| ((*k).to_owned(), text(v.clone()))).collect());
     let plan = to_pretty_json(&obj(vec![
@@ -211,10 +257,5 @@ pub(super) fn generate(model: &str, out: &str, depth: Option<&str>, tuples: Opti
         ("fields", Json::Object(product.fields.iter().map(|(k, n)| (k.clone(), text(n.clone()))).collect())),
         ("actions", Json::Object(product.actions.iter().map(|(n, ops)| (n.clone(), strings(ops.iter().cloned()))).collect())),
     ]));
-    let folder = Path::new(out);
-    let files = [("model.dsl", &spec), ("obs.toml", &obs), ("plan.json", &plan), ("mapping.json", &mapping)];
-    std::fs::create_dir(folder).and_then(|()| files.iter().try_for_each(|(name, text)| std::fs::write(folder.join(name), text)))
-        .map_err(|e| ConfErr::msg(format!("cannot write {out}: {}", crate::py_text::py_strerror(&e))))?;
-    let done = obj(vec![("states", at(&doc, &["model", "states"])?.clone()), ("edges", int(product.edges.len())), ("cases", int(count))]);
-    Ok((0, done.to_json_string() + "\n"))
+    Ok(Suite { count, files: [("model.dsl", spec), ("obs.toml", obs), ("plan.json", plan), ("mapping.json", mapping)] })
 }

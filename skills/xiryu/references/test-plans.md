@@ -31,6 +31,12 @@ For deeper or larger products, repeat the `compose` options `--depth N` and
 serial replay check budget exits 2 before output, including repeated prefixes.
 Read `mapping.json` before wiring the driver. Generation alone runs no implementation.
 
+To target one difference between two SAFE products, add
+`--against OLD --observe OWNER` and optionally `--refusals` or
+`--suggest-observations`. [Replay one difference](composition.md#replay-one-difference)
+describes the shared sequence, the separate `old/` and `model/` plans and
+when generation stops without a plan.
+
 ## Compare targets
 
 ```sh

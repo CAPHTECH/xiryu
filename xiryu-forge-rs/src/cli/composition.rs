@@ -56,10 +56,10 @@ fn witness(model: &Product, columns: &Columns, path: &Trace) -> Result<Json, Str
     ))
 }
 
-struct Side {
+pub(super) struct Side {
     model: Product,
-    report: Report,
-    columns: Columns,
+    pub(super) report: Report,
+    pub(super) columns: Columns,
     external: ExternalActionPlan,
 }
 
@@ -113,7 +113,7 @@ impl Side {
             external,
         })
     }
-    fn complete(&self) -> bool {
+    pub(super) fn complete(&self) -> bool {
         matches!(self.report.status, Status::Complete | Status::Blocked(_))
     }
     fn required(model: &Product) -> BTreeSet<String> {
@@ -261,7 +261,7 @@ impl Side {
             .map(|v| v.unwrap_or(Json::Null))
     }
 
-    fn graph(&self) -> Result<Json, String> {
+    pub(super) fn graph(&self) -> Result<Json, String> {
         let groups = self.model.operation_groups()?;
         let mut initial = vec![];
         let mut edges = vec![];
@@ -478,7 +478,7 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
-fn witness_json(
+pub(super) fn witness_json(
     side: OnlyIn,
     frames: &[Frame],
     old: &Columns,
@@ -777,6 +777,99 @@ struct ObservationOptions {
     refusals: bool,
 }
 
+type Loaded = (Product, Columns, ExternalActionPlan);
+
+fn load_models(
+    baseline: Option<&str>,
+    candidate: &str,
+    owners: &BTreeSet<String>,
+) -> Result<(Option<Loaded>, Loaded), String> {
+    let load = |file: &str| manifest::load(Path::new(file)).map_err(|e| format!("{file}: {e}"));
+    let before = baseline.map(load).transpose()?;
+    let after = load(candidate)?;
+    if let Some(base) = &before {
+        check_columns(&base.0, &after.0)?;
+        // Boolean .xry components have no declaration metadata. Compare
+        // declared domains only for enum and integer columns on either side.
+        for (key, values) in base.1.iter().chain(&after.1) {
+            if !matches!(values, VarValues::Empty) && base.1.get(key) != after.1.get(key) {
+                return Err(format!("incomparable declared values for {key}"));
+            }
+        }
+        for owner in owners {
+            for product in [&base.0, &after.0] {
+                if !product.domains.iter().any(|d| &d.name == owner) {
+                    return Err(format!("--observe: unknown owner {owner:?}"));
+                }
+            }
+        }
+    }
+    Ok((before, after))
+}
+
+pub(super) fn plan_models(
+    old: &str,
+    model: &str,
+    owners: &BTreeSet<String>,
+    limits: Limits,
+) -> Result<(Side, Side), String> {
+    let (before, after) = load_models(Some(old), model, owners)?;
+    let before = before.ok_or("missing old model")?;
+    Ok((
+        Side::explore(before, limits)?,
+        Side::explore(after, limits)?,
+    ))
+}
+
+pub(super) fn observe_pair(
+    old: &Side,
+    new: &Side,
+    owners: &BTreeSet<String>,
+    limits: Limits,
+    refusals: bool,
+    suggest: bool,
+) -> Result<(Observation, Option<Suggestion>), String> {
+    let groups = if refusals {
+        Some((old.model.operation_groups()?, new.model.operation_groups()?))
+    } else {
+        None
+    };
+    let project = |selected: &BTreeSet<String>| {
+        if let Some((before, after)) = &groups {
+            compare_attempts(
+                &old.report,
+                &new.report,
+                selected,
+                limits.tuples,
+                before,
+                after,
+            )
+        } else {
+            compare_observed(&old.report, &new.report, selected, limits.tuples)
+        }
+    };
+    let outcome = project(owners);
+    let suggestion = if suggest {
+        let common = old
+            .model
+            .domains
+            .iter()
+            .filter(|d| new.model.domains.iter().any(|n| n.name == d.name))
+            .map(|d| d.name.clone())
+            .collect();
+        Some(suggest_observations(
+            &outcome,
+            owners,
+            &common,
+            limits.tuples,
+            project,
+        ))
+    } else {
+        None
+    };
+    Ok((outcome, suggestion))
+}
+
 fn evaluate(
     files: &[&str],
     limits: Limits,
@@ -807,26 +900,7 @@ fn evaluate(
         [a, b] => (Some(*a), *b),
         _ => return Err("expected [OLD] MODEL".into()),
     };
-    let load = |file: &str| manifest::load(Path::new(file)).map_err(|e| format!("{file}: {e}"));
-    let before = baseline.map(load).transpose()?;
-    let after = load(candidate)?;
-    if let Some(base) = &before {
-        check_columns(&base.0, &after.0)?;
-        // Boolean .xry components have no declaration metadata. Compare
-        // declared domains only for enum and integer columns on either side.
-        for (key, values) in base.1.iter().chain(&after.1) {
-            if !matches!(values, VarValues::Empty) && base.1.get(key) != after.1.get(key) {
-                return Err(format!("incomparable declared values for {key}"));
-            }
-        }
-        for owner in owners {
-            for product in [&base.0, &after.0] {
-                if !product.domains.iter().any(|d| &d.name == owner) {
-                    return Err(format!("--observe: unknown owner {owner:?}"));
-                }
-            }
-        }
-    }
+    let (before, after) = load_models(baseline, candidate, owners)?;
     let can_reduce = before.is_none() && !graph && after.2.external_ops.is_empty();
     let error = |e| format!("{candidate}: {e}");
     if can_reduce {
@@ -903,45 +977,13 @@ fn evaluate(
             } else {
                 Json::Null
             };
-            let groups = if refusals {
-                Some((old.model.operation_groups()?, new.model.operation_groups()?))
-            } else {
+            let observed = if owners.is_empty() {
                 None
+            } else {
+                let (outcome, extra) = observe_pair(&old, &new, owners, limits, refusals, suggest)?;
+                suggestion = extra;
+                Some((outcome, old.columns))
             };
-            let observed = (!owners.is_empty()).then(|| {
-                let project = |selected: &BTreeSet<String>| {
-                    if let Some((before, after)) = &groups {
-                        compare_attempts(
-                            &old.report,
-                            &new.report,
-                            selected,
-                            limits.tuples,
-                            before,
-                            after,
-                        )
-                    } else {
-                        compare_observed(&old.report, &new.report, selected, limits.tuples)
-                    }
-                };
-                let outcome = project(owners);
-                if suggest {
-                    let common = old
-                        .model
-                        .domains
-                        .iter()
-                        .filter(|d| new.model.domains.iter().any(|n| n.name == d.name))
-                        .map(|d| d.name.clone())
-                        .collect();
-                    suggestion = Some(suggest_observations(
-                        &outcome,
-                        owners,
-                        &common,
-                        limits.tuples,
-                        project,
-                    ));
-                }
-                (outcome, old.columns)
-            });
             (new, delta, observed)
         }
     } else {
@@ -1049,12 +1091,14 @@ fn evaluate(
     }
     Ok((code, lines.join("\n") + "\n"))
 }
+pub(super) const DEFAULT_LIMITS: Limits = Limits {
+    depth: 32,
+    tuples: 10000,
+};
+
 /// The exit code and what to print.
 pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
-    let mut limits = Limits {
-        depth: 32,
-        tuples: 10000,
-    };
+    let mut limits = DEFAULT_LIMITS;
     let mut json = false;
     let mut graph = false;
     let mut mode = Mode::Full;
