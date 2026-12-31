@@ -98,8 +98,9 @@ searches. A successful final retry returns SAFE (0) with
 zero `validated_states`. These counts exclude the earlier attempts. If both
 retries are inconclusive, auto keeps the original `xiryu-compose/v1` report,
 including partial violation traces, and INCOMPLETE (3). A retry error exits 2.
-Each split starts another search with its own budget, so `--max-tuples`
-does not cap total work. When you expect the concrete search to run out
+Each refinement round and each dependency scope gets its own search
+budget, so `--max-tuples` does not cap total work.
+When you expect the concrete search to run out
 of tuples, use `--strategy refine` to try the abstraction first. It took
 less time and memory in both [expanded publication examples](../../../research/composition-strategies/README.md).
 
