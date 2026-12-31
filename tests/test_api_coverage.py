@@ -1,0 +1,70 @@
+"""Frozen API evidence boundary (#527). A call is not a verdict on behavior."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from source_review import api_coverage as api
+
+
+class ApiCoverage(unittest.TestCase):
+    def test_surface(self):
+        # Q1. Include both conditional definitions and operator protocols.
+        source = """class ValuesView:
+    if py2:
+        def count(self): ...
+    else:
+        @property
+        def count(self): ...
+class Dict:
+    def __ior__(self, other): ...
+    def __init__(self): ...
+    def _hidden(self): ...
+    def step(self): ...
+def submit():
+    def local(): ...
+def step(action): ...
+def snapshot(): ...
+def reset(): ...
+class _Private:
+    def method(self): ...
+"""
+        self.assertEqual(api.inventory(source), {
+            "ValuesView.count": [3, 5], "Dict.__ior__": [8],
+            "Dict.step": [11], "submit": [12]})
+
+    def test_binding(self):
+        # Q2. An explicit association never narrows the public inventory.
+        symbols = {"A.put": [1], "B.put": [3], "C.peek": [4]}
+        roles = {"send": "input", "put": "input"}
+        self.assertEqual(api.bind(symbols, roles, ["A.put=send"]), {
+            "A.put": ("send", "explicit"), "B.put": ("put", "name"),
+            "C.peek": (None, "none")})
+        for bad in (["A.put"], ["A.put=no"], ["A.put=send", "A.put=put"], ["X=put"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                api.bind(symbols, roles, bad)
+        with self.assertRaises(ValueError):
+            api.inventory("def _private(): pass")
+
+    def test_evidence(self):
+        # Q3. Only a call on the associated applied step counts as observed.
+        names = ["send", "stop", "other", "never", "helper"]
+        symbols = {name: [i] for i, name in enumerate(names, 1)}
+        bindings = api.bind(symbols, {name: "input" for name in names[:-1]}, [])
+        static = api.summarize(symbols, bindings, None)
+        self.assertEqual(static["counts"]["NOT_MEASURED"], 4)
+        traces = [[{}, dict(action="send", outcome="applied",
+                            calls={"send": [], "other": [], "helper": []}),
+                   dict(action="stop", outcome="rejected", calls={"stop": []})]]
+        report = api.summarize(symbols, bindings, traces)
+        rows = {op["symbol"]: op for op in report["operations"]}
+        self.assertEqual([rows[n]["status"] for n in names],
+                         ["OBSERVED", "REJECTED_ONLY", "UNEXERCISED", "UNEXERCISED", "UNMODELED"])
+        self.assertEqual(report["counts"]["UNEXERCISED"], 2)
+        self.assertEqual(sum(report["counts"].values()), 5)
+        self.assertEqual(rows["other"]["observed_via"], ["send"])
+        self.assertEqual(rows["helper"]["observed_via"], ["send"])
+        self.assertEqual(rows["send"]["binding"], "name")
+        self.assertEqual(rows["send"]["action"], "send")
+        self.assertEqual(rows["send"]["lines"], [1])
+        self.assertEqual(rows["helper"]["action"], None)
