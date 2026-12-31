@@ -1,0 +1,54 @@
+{
+  "components": {
+    "seed": {
+      "domain": "state_machine",
+      "spec": "seed.dsl"
+    },
+    "edit": {
+      "domain": "state_machine",
+      "spec": "edit.dsl"
+    }
+  },
+  "guards": {
+    "edit.put": {
+      "seed.state": "unavailable"
+    },
+    "edit.delete": {
+      "seed.state": "unavailable"
+    },
+    "edit.missing": {
+      "seed.state": "unavailable"
+    },
+    "edit.default": {
+      "seed.state": "unavailable"
+    },
+    "edit.duplicate": {
+      "seed.state": "unavailable"
+    },
+    "edit.empty": {
+      "seed.state": "unavailable"
+    },
+    "edit.generator": {
+      "seed.state": "unavailable"
+    },
+    "edit.pop": {
+      "seed.state": "unavailable"
+    },
+    "edit.last": {
+      "seed.state": "unavailable"
+    },
+    "edit.clone": {
+      "seed.state": "unavailable"
+    },
+    "edit.clear": {
+      "seed.state": "unavailable"
+    },
+    "edit.overwrite": {
+      "seed.state": "unavailable"
+    }
+  },
+  "require": [
+    "seed.fill"
+  ],
+  "forbid": {}
+}

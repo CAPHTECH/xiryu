@@ -1047,3 +1047,27 @@ historical pair and CONFORMANCE_VIOLATED (1) when the parent replaces
 the fix. The old model describes a known rejection. Two difference rows
 per case refer to one regression. These selected examples measure replay
 cost and reproducibility. They cannot estimate discovery on unseen bugs.
+
+## Replay unseen changes
+
+To check what a generated plan misses, freeze the probes and the inclusion
+criteria before reading the fixes. Use the same requirement plan on both
+revisions when testing one unchanged requirement. A hypothetical refusal
+model used to generate inputs need not describe the historical parent.
+
+Reproduce the fixed SortedDict study from a built checkout using Python 3.9
+and a trusted full clone. This runs historical Python code.
+
+```sh
+p=research/blind-dict
+python3.9 -B "$p/replay.py" /tmp/sorted > /tmp/m25.jsonl &&
+  diff -u "$p/results.jsonl" /tmp/m25.jsonl &&
+  python3.9 -B "$p/confirm.py" /tmp/sorted
+```
+
+Expect ten CONFORMS records (each CLI exit 0) and a silent diff (0).
+The runner can also record violations and exit 0, so inspect the records.
+The separate follow-up exits 0 after confirming a NameError vs a count of
+2 and missing vs complete key iteration after in-place union. Iterating
+values did not exercise count. A passing replay covers only the specified
+inputs and observations. These examples are now known regressions.
