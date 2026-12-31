@@ -1,0 +1,14 @@
+GoogleCloudPlatform/microservices-demo cd7185dbb081 k8s,compose
+kubernetes/examples 22934a040acb k8s,compose
+argoproj/argocd-example-apps 8088f4c0d970 k8s
+dockersamples/example-voting-app 63e9150ca17a k8s,compose
+istio/istio 30f7c2c160c0 k8s samples/
+docker/awesome-compose 2fee7d3e736c compose,k8s
+bridgecrewio/checkov 375ed1dc5ea2 terraform tests/terraform/
+terraform-compliance/cli 8d274b730c94 terraform tests/
+mattermost/mattermost 72d16c5efbbd postgres,mysql server/channels/db/migrations/
+sqlc-dev/sqlc 2f3020603c46 postgres,mysql examples/
+pressly/goose c2c0d0c4c20a postgres testdata/ tests/
+golang-migrate/migrate a746b101346e postgres,mysql database/
+calcom/cal.com ae027bb70e69 postgres packages/prisma/migrations/
+documenso/documenso d95266f575cc postgres packages/prisma/migrations/
