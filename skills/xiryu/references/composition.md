@@ -589,7 +589,7 @@ each plan with its own files. Generation runs no driver.
 Repeat `--observe` for a joint view. Use `--refusals` to observe failed
 attempts and `--suggest-observations` to try additional owners if needed.
 `owners` gives the final view and `only_in` the side admitting the witness.
-The generator selects one shortest visible witness, then finds a shortest
+By default the generator selects one shortest visible witness, then finds a shortest
 sequence for that witness using only whole operation groups declared by
 both versions. A difference at reset needs no requests. The other version
 can diverge earlier in the sequence. Drivers must handle hidden requests
@@ -606,6 +606,66 @@ only. Another difference could have a shared path. In addition to the
 comparison limits, `--max-tuples` separately bounds distinct pairs of
 internal state and witness position during recovery, including reset and
 completion.
+
+## Find the shortest shared input
+
+Use `--shortest-common` after NoCommonPath or when you want the fewest
+requests to send to a driver. For example, a new stock service adds
+`extra` and disables `release`. The first visible difference uses
+`extra`, which the old service does not declare. Both services still
+declare `reserve` and `release`.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=$(mktemp -d)
+cp examples/composition/stock.xry "$d/old.xry"
+cat > "$d/model.xry" <<'XRY'
+mode bmc
+steps 3
+var reserved
+init not reserved
+action reserve: not reserved => next.reserved
+action release: false => not next.reserved
+action extra: not reserved => next.reserved
+forbid false
+XRY
+for side in old model
+do
+  printf '{"components":{"v":"%s.xry"},"require":["v.reserve"]}\n' "$side" > "$d/$side.json"
+done
+stock_plan() {
+  "$x" test plan generate --compose "$d/model.json" --against "$d/old.json" \
+    --observe v --out "$d/pair" "$@"
+}
+stock_plan                    # INCOMPLETE (3), NoCommonPath
+stock_plan --shortest-common  # GENERATED (0)
+```
+
+The first command leaves the output path free. The second generates
+`actions` equal to `[["v.reserve"],["v.release"]]` with `only_in` set to
+`old`. Only the old model can apply both requests. Replay the two plans
+against the implementations to check that prediction.
+
+The search tries both directions. Each request must be a whole group
+declared on both sides. Hidden steps count, a synchronized group costs
+one request and reset costs zero. With `--refusals`, a visible refusal
+also costs one request. The other model may use **any** of its own
+operations to explain the observed history, including private hidden
+paths. A different response to one particular input can still be
+consistent with the same set of visible histories.
+
+With `--suggest-observations`, first try the selected owners, then the
+fewest additional owners in name order. Minimize requests within the
+first successful view. `--max-tuples` bounds distinct pairs of a source
+state and a set of compatible opposite states separately per direction
+and view. A matched reset counts. Revisits and unmatched endpoints are free.
+The product and candidate limits still apply.
+
+NoCommonDifference means the search exhausted the requested views. The
+models may still differ on operations that only one declares. CommonLimit
+means the pair budget stopped the search. Both return INCOMPLETE (3) and
+write no files. The same safety, protocol and replay limits apply as for
+[the default paired plan](#replay-one-difference).
 
 ## Review an intentional change
 

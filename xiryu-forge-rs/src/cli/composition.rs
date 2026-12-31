@@ -848,6 +848,17 @@ pub(super) fn observe_pair(
             compare_observed(&old.report, &new.report, selected, limits.tuples)
         }
     };
+    Ok(with_suggestions(old, new, owners, limits, suggest, project))
+}
+
+pub(super) fn with_suggestions(
+    old: &Side,
+    new: &Side,
+    owners: &BTreeSet<String>,
+    limits: Limits,
+    suggest: bool,
+    mut project: impl FnMut(&BTreeSet<String>) -> Observation,
+) -> (Observation, Option<Suggestion>) {
     let outcome = project(owners);
     let suggestion = if suggest {
         let common = old
@@ -867,7 +878,7 @@ pub(super) fn observe_pair(
     } else {
         None
     };
-    Ok((outcome, suggestion))
+    (outcome, suggestion)
 }
 
 fn evaluate(

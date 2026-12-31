@@ -1,10 +1,11 @@
 //! One shared request sequence, checked and bound against each protocol.
 use super::{composition, prepare, Product};
 use crate::cli::options::Line;
+use crate::compose::common_spec::Common;
 use crate::compose::lift_spec::Lift;
 use crate::compose::observation_spec::{Observation, OnlyIn};
 use crate::compose::suggestion_spec::Suggestion;
-use crate::compose::{lift_witness, Limits, Status};
+use crate::compose::{lift_witness, shortest_common, Limits, Status};
 use crate::conformance::{obj, strings, text, ConfErr};
 use crate::json::Json;
 use std::collections::BTreeSet;
@@ -76,9 +77,35 @@ pub(in crate::cli) fn generate(
     };
     let before = Product::read(&left).map_err(on_side("old"))?;
     let after = Product::read(&right).map_err(on_side("model"))?;
-    let (observed, extra) =
+    let shortest = line.get("--shortest-common").is_some();
+    let mut requests = None;
+    let (observed, extra) = if shortest {
+        let groups = |p: &Product| p.actions.iter().map(|(_, g)| g.clone()).collect::<Vec<_>>();
+        let (a, b) = (groups(&before), groups(&after));
+        // The suggestion search stops at the first success or cutoff. Keep
+        // the concrete requests for that view alongside its visible frames.
+        composition::with_suggestions(&old, &model, &owners, limits, suggest, |selected| {
+            match shortest_common(
+                &old.report,
+                &model.report,
+                selected,
+                &a,
+                &b,
+                refusals,
+                limits.tuples,
+            ) {
+                Common::Found(side, frames, path) => {
+                    requests = Some(path);
+                    Observation::Different(side, frames)
+                }
+                Common::NoDifference => Observation::Equivalent,
+                Common::Limit => Observation::PairLimit,
+            }
+        })
+    } else {
         composition::observe_pair(&old, &model, &owners, limits, refusals, suggest)
-            .map_err(ConfErr::msg)?;
+            .map_err(ConfErr::msg)?
+    };
     let (side, frames) = match (observed, extra) {
         (Observation::Different(side, frames), _) => (side, frames),
         (_, Some(Suggestion::Found(added, side, frames))) => {
@@ -86,26 +113,38 @@ pub(in crate::cli) fn generate(
             (side, frames)
         }
         (_, Some(Suggestion::CandidateLimit)) => return hold("CandidateLimit"),
-        (Observation::PairLimit, _) | (_, Some(Suggestion::PairLimit)) => return hold("PairLimit"),
+        (Observation::PairLimit, _) | (_, Some(Suggestion::PairLimit)) => {
+            return hold(if shortest { "CommonLimit" } else { "PairLimit" })
+        }
         (Observation::ProductLimit, _) | (_, Some(Suggestion::ProductLimit)) => {
             return hold("ProductLimit")
         }
-        (Observation::Equivalent, _) => return hold("NoDifference"),
+        (Observation::Equivalent, _) => {
+            return hold(if shortest {
+                "NoCommonDifference"
+            } else {
+                "NoDifference"
+            })
+        }
     };
-    let source = match side {
-        OnlyIn::Old => &old.report,
-        OnlyIn::Model => &model.report,
-    };
-    let common = before
-        .actions
-        .iter()
-        .filter(|(_, group)| after.actions.iter().any(|(_, other)| group == other))
-        .map(|(_, group)| group.clone())
-        .collect();
-    let path = match lift_witness(source, &owners, &frames, &common, limits.tuples) {
-        Lift::NoPath => return hold("NoCommonPath"),
-        Lift::Limit => return hold("LiftLimit"),
-        Lift::Path(path) => path,
+    let path = if let Some(path) = requests {
+        path
+    } else {
+        let source = match side {
+            OnlyIn::Old => &old.report,
+            OnlyIn::Model => &model.report,
+        };
+        let common = before
+            .actions
+            .iter()
+            .filter(|(_, group)| after.actions.iter().any(|(_, other)| group == other))
+            .map(|(_, group)| group.clone())
+            .collect();
+        match lift_witness(source, &owners, &frames, &common, limits.tuples) {
+            Lift::NoPath => return hold("NoCommonPath"),
+            Lift::Limit => return hold("LiftLimit"),
+            Lift::Path(path) => path,
+        }
     };
     let first = prepare(&before, &left, Some(&path)).map_err(on_side("old"))?;
     let second = prepare(&after, &right, Some(&path)).map_err(on_side("model"))?;
