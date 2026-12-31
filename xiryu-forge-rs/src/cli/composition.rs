@@ -816,8 +816,8 @@ pub(super) fn plan_models(
     let (before, after) = load_models(Some(old), model, owners)?;
     let before = before.ok_or("missing old model")?;
     Ok((
-        Side::explore(before, limits)?,
-        Side::explore(after, limits)?,
+        Side::explore(before, limits).map_err(|e| format!("old: {e}"))?,
+        Side::explore(after, limits).map_err(|e| format!("model: {e}"))?,
     ))
 }
 

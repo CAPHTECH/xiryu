@@ -62,11 +62,15 @@ pub(in crate::cli) fn generate(
         }
     }
     // Keep the graph, comparison and protocol on the same in-memory inputs.
-    let left = old.graph().map_err(ConfErr::msg)?;
-    let right = model.graph().map_err(ConfErr::msg)?;
+    let left = old.graph().map_err(|e| ConfErr::msg(format!("old: {e}")))?;
+    let right = model
+        .graph()
+        .map_err(|e| ConfErr::msg(format!("model: {e}")))?;
     let on_side = |name: &'static str| {
         move |err| match err {
             ConfErr::Msg(msg) => ConfErr::msg(format!("{name}: {msg}")),
+            ConfErr::Limit(kind, msg) => ConfErr::Limit(kind, format!("{name}: {msg}")),
+            ConfErr::Unsupported(msg) => ConfErr::Unsupported(format!("{name}: {msg}")),
             other => other,
         }
     };
