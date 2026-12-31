@@ -1,4 +1,4 @@
-"""#494. CLI controls for Q1-Q5 of compose/refinement_spec.rs."""
+"""#494, #496. CLI controls for Q1-Q6 of compose/refinement_spec.rs."""
 import json
 from pathlib import Path
 import tempfile
@@ -101,3 +101,59 @@ class CompositionRefinement(unittest.TestCase):
         self.assertEqual((plain.returncode, result_line(plain.stdout)), (1, "VIOLATION"))
         self.assertIn("refin", result_line(plain.stdout, "[xiryu] Scope: "))
         self.assertIn("draft.styled", plain.stdout)
+
+    def test_auto_retries_tuple_limit_only(self):
+        # Q6. At 14 tuples both concrete graphs cut off, but both
+        # abstractions finish. The default-budget witnesses are checked above.
+        budget = ("--max-tuples", 14)
+        for path, code in [(SAFE, 0), (BAD, 1)]:
+            with self.subTest(path=path):
+                full = compose(*budget, path)
+                self.assertEqual(full.returncode, 3)
+                self.assertEqual(json.loads(full.stdout)["model"]["status"], "TupleLimit")
+                expected = compose("--strategy=refine", *budget, path)
+                self.assertEqual(expected.returncode, code)
+                self.assertEqual(json.loads(expected.stdout)["schema"], SCHEMA)
+                actual = compose("--strategy=auto", *budget, path)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                 (code, expected.stdout, expected.stderr))
+        plain = run_xiryu("compose", "--strategy", "auto", "--max-tuples", "14", str(BAD))
+        self.assertEqual((plain.returncode, result_line(plain.stdout)), (1, "VIOLATION"))
+        self.assertIn("refin", result_line(plain.stdout, "[xiryu] Scope: "))
+
+    def test_auto_keeps_full_outside_retry_scope(self):
+        # Q6. Explicit refine can finish at depth 4, so this discriminates
+        # the two cutoffs. At 15 tuples the approved graph already fits.
+        self.assertEqual(compose("--strategy=refine", "--depth", 4, SAFE).returncode, 0)
+        path = self.edited()
+        budget = ("--max-tuples", 14)
+        for code, args in [
+            (0, ("--max-tuples", 15, SAFE)), (1, (BAD,)),
+            (3, ("--depth", 4, SAFE)), (3, ("--max-tuples", 10, BAD)),
+            (3, (*budget, "--graph", path)), (3, (*budget, SAFE, BAD)),
+            (3, (*budget, self.edited(external=["site.publish"]))),
+        ]:
+            with self.subTest(args=args):
+                full = compose(*args)
+                self.assertEqual(full.returncode, code, full)
+                actual = compose("--strategy=auto", *args)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr),
+                                 (code, full.stdout, full.stderr))
+        for opts in [("--incremental",), ("--incremental", "--strategy=auto")]:
+            actual = compose(*opts, *budget, path)
+            self.assertEqual((actual.returncode, actual.stdout), (3, compose(*budget, path).stdout))
+        self.assertEqual(compose("--strategy=auto", *budget, path).returncode, 0)
+        self.assertFalse((path.parent / ".xiryu-cache").exists())
+
+    def test_auto_keeps_partial_evidence_if_retry_cannot_finish(self):
+        # Q6. A real violation is already visible, but required reopen
+        # cannot fire from editing. Do not promote a partial report.
+        guards = json.loads(BAD.read_text())["guards"]
+        guards["draft.reopen"] = {"draft.state": "editing"}
+        path = self.edited(guards=guards, require=["draft.reopen"])
+        self.assertEqual(json.loads(compose(path).stdout)["result"], "BLOCKED")
+        full = compose("--max-tuples", 14, path)
+        self.assertEqual(full.returncode, 3)
+        self.assertIn("live_draft", json.loads(full.stdout)["model"]["violations"])
+        actual = compose("--strategy=auto", "--max-tuples", 14, path)
+        self.assertEqual((actual.returncode, actual.stdout), (3, full.stdout))
