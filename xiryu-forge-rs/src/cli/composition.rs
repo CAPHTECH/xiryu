@@ -605,8 +605,10 @@ fn evaluate(
                 return Err(format!("incomparable declared values for {key}"));
             }
         }
-    } else if !graph && after.2.external_ops.is_empty() {
-        let error = |e| format!("{candidate}: {e}");
+    }
+    let can_reduce = before.is_none() && !graph && after.2.external_ops.is_empty();
+    let error = |e| format!("{candidate}: {e}");
+    if can_reduce {
         let (model, columns, _) = &after;
         let output = match mode {
             Mode::Refine if !model.rules.is_empty() => {
@@ -630,6 +632,15 @@ fn evaluate(
     let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
     let old = baseline.zip(before).map(explore).transpose()?;
     let new = explore((candidate, after))?;
+    if can_reduce
+        && matches!(mode, Mode::Auto)
+        && !new.model.rules.is_empty()
+        && new.report.status == Status::TupleLimit
+    {
+        if let Some(report) = refine(&new.model, limits).map_err(error)? {
+            return refinement_output(&new.model, &new.columns, report, json);
+        }
+    }
     let complete = new.complete() && old.as_ref().is_none_or(Side::complete);
     let delta = match &old {
         Some(a) if complete => compare(a, &new)?,
