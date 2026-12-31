@@ -98,6 +98,8 @@ SMOKE_TESTS = (
     "test_stateful_pbt",
     "test_dsfl_diagnose",
     "test_dsfl_source",
+    "test_api_coverage",
+    "test_api_coverage_cli",
     "test_dsfl_rank",
     "test_sdk_contract",
     "test_selftest.SelfConformance",

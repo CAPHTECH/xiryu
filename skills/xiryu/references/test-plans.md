@@ -708,6 +708,78 @@ failures. This does not establish 14 bugs, a detection rate, or that all tests
 passed. Read the inclusion decisions before citing a denominator. Never use
 opened cases as new blind evidence for a tuned model.
 
+### Python API coverage
+
+Use `test source --api-coverage` when a passing model may omit public
+operations. This mode returns `xiryu-api-coverage/v1`. Ordinary `test source`
+still returns its source review. From a built checkout:
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/api/coverage
+"$x" test source --api-coverage --domain protocol --source "$p/queue.py" \
+  --driver "$p/queue.py" --operation Queue.enqueue=submit "$p/model.dsl" "$p/obs.toml"
+```
+
+Expect COVERAGE_INSUFFICIENT (3). The Python source is parsed without
+importing it. Queue.enqueue is NOT_MEASURED. Queue.count and Queue.__ior__
+(the in-place union operator) are UNMODELED. Each `--operation SYMBOL=ACTION`
+overrides one binding and keeps all other candidates. Unknown or duplicate
+bindings are errors (2). With no override, a matching method or function
+name is a hypothesis. Check that the model action has the intended meaning.
+
+To sample the trusted, disposable driver twice, run in the same shell:
+
+```sh
+"$x" test source --api-coverage --domain protocol --source "$p/queue.py" \
+  --operation Queue.enqueue=submit --structure --probe-python python3 \
+  --driver "$p/queue.py" "$p/model.dsl" "$p/obs.toml"
+```
+
+Expect COVERAGE_INSUFFICIENT (3) with one OBSERVED and two UNMODELED.
+The single submit transition also leaves no enabled action, so the
+separate strict structure audit reports FAIL. See the probe limits below.
+Do not combine this mode with `--propose`.
+
+Read `counts` and `operations` by qualified symbol. `lines` contains
+definition starts including decorators. `binding` is explicit, name or
+none. `observed_via` lists every sampled action that called the symbol,
+including indirect calls and rejected steps.
+
+|Status|Interpretation|
+|---|---|
+|UNMODELED|No action matched, even if another action called the symbol.|
+|NOT_MEASURED|Matched without a probe, or a built-in or alias without a distinct Python entry frame.|
+|UNEXERCISED|No call seen on the associated action, including actions that never ran.|
+|REJECTED_ONLY|Calls on that action occurred only during rejected steps.|
+|OBSERVED|At least one call on that action during an applied step.|
+
+Any gap yields COVERAGE_INSUFFICIENT (3). If all candidates are OBSERVED,
+strict structure failure, rejected probes, differing observations or
+unavailable law paths yield REVIEW_REQUIRED (3). Otherwise CALLS_OBSERVED
+(0) means sampled dispatch only. The probe does not check conformance or
+verify return values, effects, argument coverage or every definition.
+Review the bindings and replay `probe.plan` with conformance and a stdio
+driver when checking behavior. The example driver only exposes probe hooks.
+
+This inventory covers one Python file. It includes public module functions
+and methods of top-level public classes,
+including common operators, context managers and container protocols.
+Module hooks reset, step and snapshot are excluded only when --driver
+names the same file. Setters and deleters have [setter] and [deleter]
+suffixes. Simple aliases of local functions, alias chains, lambdas and
+`property(...)` assignments can appear as `origin=alias_candidate`.
+These have no separate traceable definition in this report. Both branches of
+`if` definitions contribute to a single symbol. It also suggests callable
+methods from the review interpreter for direct bases spelled dict, list or
+set, including parameterized forms (`origin=builtin_candidate`, empty lines). A source definition takes
+precedence. Shadowed names and inactive branches can overstate the surface.
+Other inheritance, class aliases, dynamic attributes, re-exports, nested
+classes, attribute assignments and arbitrary call results such as
+`send = wrap(_send)` can leave gaps. The protocol list excludes e.g.
+`__init__`, `__new__`, `__setattr__` and `__copy__`. A call on another
+thread or outside step is not sampled.
+
 ### Structural review
 
 Use this when actions may be missing or an abstraction merges materially different states.

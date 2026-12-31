@@ -220,6 +220,10 @@ DECLARATIVE_EXAMPLES = {
     "db/write_skew_isolation_unsafe.dsl",
     "db/soft_delete_fk_safe.dsl",
     "db/soft_delete_fk_unsafe.dsl",
+    # test_api_coverage_cli.ApiCoverageCli.test_guide runs the probe with all three.
+    "api/coverage/model.dsl",
+    "api/coverage/obs.toml",
+    "api/coverage/queue.py",
     "api/idempotent_saga_safe.dsl",
     "api/idempotent_saga_unsafe.dsl",
     "api/multitenant_bola_safe.dsl",

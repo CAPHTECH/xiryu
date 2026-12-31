@@ -112,6 +112,42 @@ def inspect(args):
     return report
 
 
+def api_review(args):
+    """Compare all Python candidates with the native action list and optional probe."""
+    from source_review import api_coverage, structure
+
+    if (args.language or LANGUAGES.get(args.source.suffix.lower())) != "python":
+        raise ValueError("--api-coverage requires Python source")
+    if args.propose:
+        raise ValueError("--api-coverage cannot be combined with --propose")
+    if args.probe_python and (not args.driver or args.driver.suffix != ".py"):
+        raise ValueError("--probe-python requires --driver FILE.py")
+    same_driver = args.driver is not None and args.driver.resolve() == args.source.resolve()
+    symbols = api_coverage.inventory(native.read(args.source), driver=same_driver)
+    model = native.Model(args)
+    bindings = api_coverage.bind(symbols, model.roles, args.operation)
+    report = dict(schema="xiryu-api-coverage/v1", source=args.source.name,
+                  scope="Python definitions and sampled step calls only. "
+                        "Neither action names nor calls verify behavior.")
+    if args.structure:
+        report["structure"] = structure.audit(args)
+    traces = None
+    if args.probe_python:
+        by_line = {line: name for name, lines in symbols.items() for line in lines or ()}
+        probe = structure.run(args, model, report["structure"], by_line, [])
+        report["probe"] = probe
+        traces = probe["traces"]
+    report.update(api_coverage.summarize(symbols, bindings, traces))
+    if report["counts"]["OBSERVED"] != len(symbols):
+        report["result"] = "COVERAGE_INSUFFICIENT"
+    elif report.get("structure", {}).get("result") == "FAIL" or any(
+            report["probe"][k] for k in ("differences", "rejected", "no_path")):
+        report["result"] = "REVIEW_REQUIRED"
+    else:
+        report["result"] = "CALLS_OBSERVED"
+    return report
+
+
 def source_options(p):
     p.add_argument("--domain", required=True)
     p.add_argument("--source", type=Path, required=True)
@@ -128,6 +164,9 @@ def main():
         return read(sys.argv[1:])
     p = argparse.ArgumentParser(description=__doc__, epilog="For saved evidence use test source --read-review DIR --help")
     source_options(p)
+    p.add_argument("--api-coverage", action="store_true",
+                   help="compare public Python candidates with actions and sampled calls; "
+                        "--operation SYMBOL=ACTION binds without filtering")
     p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")
     p.add_argument("--probe-python", metavar="PYTHON", help="execute a trusted Python driver twice with --structure")
     p.add_argument("--watch-sequence", metavar="GLOBAL", help="also compare a JSON sequence in the driver")
@@ -177,7 +216,7 @@ def main():
         except (OSError, ValueError, TypeError, KeyError):
             p.error("invalid previous review")
     try:
-        report = inspect(args)
+        report = api_review(args) if args.api_coverage else inspect(args)
     except (OSError, ValueError, SyntaxError) as exc:
         print(f"dsfl_source: {exc}", file=sys.stderr)
         return 2
@@ -185,6 +224,8 @@ def main():
         print((args.propose/"review.md").read_text(encoding="utf-8"), end="")
         return 3
     print(json.dumps(report, indent=2, ensure_ascii=False))
+    if args.api_coverage:
+        return 0 if report["result"] == "CALLS_OBSERVED" else 3
     if report.get("structure", {}).get("result") == "FAIL":
         return 3
     if any(report.get("probe", {}).get(k) for k in ("differences", "rejected", "no_path")):
