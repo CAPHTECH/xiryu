@@ -51,5 +51,33 @@ python3 -B research/composition-strategies/check.py > /tmp/xiryu-m11.csv
 
 auto が精緻化で完走したとき、`prior_full_states` は同じ予算の別の full 実行から転記した値。
 `round_states` は各回の抽象状態数で、全探索の費用は auto の時間とメモリに含まれる。
-小さな例の最大常駐量は起動元由来の下限の影響を受ける。試行は順序固定の 3 回で、
-時間差の原因、未知の業務モデルでの改善率や性能の上限は判断できない。
+追加成分のある 2 例では、再試行を含む auto の時間が打ち切りで終わる full より短かった。
+実行順序は固定で、完了時の出力処理も異なる。各 3 回の測定からこの逆転の原因は判断できず、
+full や旧版に対する高速化は主張しない。小さな例の最大常駐量は起動元由来の下限の影響を受ける。
+未知の業務モデルでの改善率や性能の上限は未確認。
+
+## 追加確認（事前計画の集計外）
+
+レビューを受けて分割が続く場合を確認した。「承認後 + 4 成分」に、追加成分の
+4 番目の操作を必須とする条件を一つ加えた。リポジトリ直下から再現できる。
+
+```sh
+cd research/composition-strategies
+python3 -B - <<'PY'
+import json, tempfile
+from pathlib import Path
+from check import manifest, measure
+with tempfile.TemporaryDirectory() as directory:
+    model = manifest("approved+4")
+    model["require"].append("c0.advance3")
+    path = Path(directory) / "model.json"
+    path.write_text(json.dumps(model))
+    for mode in ("full", "auto", "refine", "reference"):
+        run, ns, kib = measure(path, mode, 30000 if mode == "reference" else 10000)
+        print(mode, run["result"], run.get("round_states"), ns, kib)
+PY
+```
+
+full は候補上限で INCOMPLETE。auto と refine はどちらも 5 回の抽象探索
+（到達状態数 4、8、12、16、16）で参照と同じ SAFE になった。
+分割ごとに探索がやり直されるので、一回あたりの候補上限から総費用は決められない。

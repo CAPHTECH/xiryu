@@ -80,9 +80,11 @@ Read `schema` before interpreting the result. A completed retry returns
 searches. The first full search still costs time and memory. If refinement
 cannot finish or cannot establish all required actions, auto keeps the
 original `xiryu-compose/v1` report, including any partial violation traces.
-The verdict stays INCOMPLETE (3). Errors still exit 2. When you expect
-the concrete search to run out of tuples, use `--strategy refine` to try
-the abstraction first. See the [strategy comparison](../../../research/composition-strategies/README.md).
+The verdict stays INCOMPLETE (3). A retry error instead exits 2.
+Each split starts another search with its own budget, so `--max-tuples`
+does not cap total work. When you expect the concrete search to run out
+of tuples, use `--strategy refine` to try the abstraction first. It took
+less time and memory in both [expanded publication examples](../../../research/composition-strategies/README.md).
 
 ## Refine abstract counterexamples
 
