@@ -233,6 +233,10 @@ Fields: components (Boolean .xry path or domain/spec pair), initial, guards, syn
 require, forbid and external. Full search observes all state variables.
   --strategy MODE full (default), auto, impact, refine or refine-cached.
                   Comparisons, external actions and --graph always use full.
+                  A comparison can reuse OLD's complete graph in memory if
+                  rechecking confirms the same reachable transitions. It
+                  evaluates MODEL's rules and requirements on that graph.
+                  Otherwise it searches MODEL separately. No comparison cache.
                   Without forbidden patterns, auto tries projections for required
                   actions and falls back to full. With forbidden patterns, auto
                   runs full first. Only on TupleLimit does it try refine, then
