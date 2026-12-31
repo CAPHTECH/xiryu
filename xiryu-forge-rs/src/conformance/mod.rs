@@ -38,6 +38,7 @@ pub use child::strict_json;
 pub use child::stop_child;
 pub use contrast::{contrast, listing, Compared, Contrast};
 pub use drive::{drive, Input, Settings};
+pub(crate) use drive::drive_with_policy;
 pub use expr::is_ident;
 pub use model::{Stop, MAX_CHECKS};
 pub use model::Model;

@@ -46,6 +46,7 @@ for a suite. Both plans have the same ordered case IDs and input groups.
 Each strict probe starts from reset. Match each plan's results to
 `cases[].id` in the generation report. A single case can cover multiple
 differences. If replay stops at a violation, later cases are unchecked.
+To drive later cases too, [continue after a case violation](#continue-after-a-case-violation).
 
 ## Compare targets
 
@@ -68,6 +69,39 @@ Each accepts the same optional retry limit. Check the runtime exists before clai
 To add a language, implement the serial handshake, reset and step protocol in
 [the driver guide](../../../docs/conformance-driver.en.md). Share the plan and observation
 map. Compare projected states, rejection behaviour and reset boundaries with these examples.
+
+## Continue after a case violation
+
+Use `--continue-on-violation` with a fixed `--plan` when cases are
+independent and the fixture can safely reset after a failure. This example
+deliberately disables retries. Run it from a built checkout.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment
+"$x" conformance --domain workflow examples/api/payment_v2_design.dsl \
+  examples/api/payment_diff_obs.toml --plan "$p/plan.json" \
+  --continue-on-violation --cmd "python3 -B $p/payment.py 0" --json
+```
+
+Expect CONFORMANCE_VIOLATED (1), two resets and eight steps. Read
+`plan.results` in case order. The first case (`second_retry`) fails with
+`ENABLED_REJECTED` at `failure_step` 3 on `failure_action`
+`retry_gateway_timeout`. Its fourth step is skipped. The same process
+resets before `reject_third_retry`, which runs five steps. It gets
+`NEVER_APPLIED` because the driver never accepted an enabled retry across
+the run. This run-wide finding has no single failing step. It can replace
+a contributing case's incomplete result but preserves a direct violation.
+
+The report sets `settings.continue_on_violation` to true. Each case stops
+at its first violation. Step 0 means reset and has no action. The top-level
+`violation` keeps the first direct violation, including its log, even if a
+later case passes or is incomplete. Other failures have case summaries.
+An invalid projection (5) or a driver-reported `IMPLEMENTATION_ERROR` (1)
+stops execution and takes precedence at the top level. Later cases remain
+`NOT_RUN`. Protocol, timeout, resource and process errors still give no
+verdict (2). The checking budget spans the run. Only driven steps are
+checked. A reset does not undo external side effects.
 
 ## Generate, replay and reduce
 
@@ -266,7 +300,7 @@ establish this obligation. Unrelated incomplete cases retain their reasons.
 | 3 | INCOMPLETE for missing environment control, ambiguous property or unreached target, or COVERAGE_INSUFFICIENT |
 | 5 | INVALID_TRACE for an invalid projection |
 
-The first violation stops execution. An incomplete case can be followed by another reset.
+By default the first violation stops execution. An incomplete case can be followed by another reset.
 Read `plan.results` as well as the overall status. `--check-properties` checks safety
 forbids at reset and after each accepted observation. If only some candidate states
 violate a property, the result is incomplete. Live progress, unobserved external

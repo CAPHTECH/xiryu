@@ -30,6 +30,7 @@ pub struct Context<'a> {
 
 pub struct Report {
     pub status: &'static str,
+    pub continue_on_violation: bool,
     pub argv: Vec<String>,
     pub settings: Settings,
     pub env: Vec<usize>,
@@ -280,6 +281,9 @@ impl Report {
         if self.plan.is_some() {
             f.push(("check_properties", Json::Bool(s.check_properties)));
         }
+        if self.continue_on_violation {
+            f.push(("continue_on_violation", Json::Bool(true)));
+        }
         match s.pbt {
             Some(Strategy::Coverage) => f.push(("pbt_strategy", text("coverage"))),
             Some(Strategy::Mutation(a)) => {
@@ -325,6 +329,10 @@ impl Report {
                     ("observations", Json::Array(r.rows.iter().map(|r| row_json(r, m)).collect())),
                 ];
                 f.extend(r.reason.map(|x| ("reason", text(x))));
+                if let Some((step, action)) = r.failure {
+                    f.push(("failure_step", int(step)));
+                    f.extend(action.map(|a| ("failure_action", text(m.names.actions[a].clone()))));
+                }
                 obj(f)
             });
             let doc = document(p, m, d);
@@ -365,7 +373,11 @@ impl Report {
             })),
             ("actions_never_applied", acts(&self.unapplied)),
             ("parallel_pairs", Json::Array(pairs.collect())),
-            ("counted_over", text("every driven step until the first violation")),
+            ("counted_over", text(if self.continue_on_violation {
+                "every driven step across executed cases"
+            } else {
+                "every driven step until the first violation"
+            })),
         ];
         coverage.extend(self.guidance.clone().map(|g| ("guidance", g)));
         coverage.extend(self.plan.as_ref().map(|p| ("plan", summary(&p.cases, &self.results, m))));
@@ -404,7 +416,21 @@ impl Report {
             ),
         ];
         if let Some(p) = &self.plan {
-            out.extend(p.cases.iter().zip(&self.results).map(|(c, r)| format!("Case {}: {}", printable(&c.id), r.status)));
+            for (c, r) in p.cases.iter().zip(&self.results) {
+                let mut line = format!("Case {}: {}", printable(&c.id), r.status);
+                if self.continue_on_violation {
+                    if let Some(reason) = r.reason {
+                        line.push_str(&format!(" {reason}"));
+                    }
+                    if let Some((step, action)) = r.failure {
+                        line.push_str(&format!(" at step {step}"));
+                        if let Some(a) = action {
+                            line.push_str(&format!(" ({})", printable(act(a))));
+                        }
+                    }
+                }
+                out.push(line);
+            }
         }
         out.extend(extra.iter().cloned());
         if let Some(d) = cx.domain {

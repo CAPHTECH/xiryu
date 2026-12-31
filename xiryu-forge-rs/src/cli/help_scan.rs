@@ -376,6 +376,7 @@ OBS projection (obs.toml). Dynamic conformance of the driven runs, not a proof.
   --cmd CMD                  Implementation command line, split into arguments and run without a shell
   --export-contracts PATH    Write the actions' pre/post-conditions instead ('-' = stdout)
   --plan PLAN                Run the serial cases of a xiryu-test-plan/v1 file (requires --domain)
+  --continue-on-violation    After a case violation, reset for the next case (--plan only)
   --pbt DIR                  Run serial stateful property tests, artifacts in a new directory (requires --domain)
   --pbt-strategy STRATEGY    random (default), coverage or mutation
   --mutation-action ACTION   Action affected by the mutant under --cmd
@@ -399,6 +400,7 @@ Exit 0 conforms, 1 violated, 2 error (no verdict), 3 incomplete or coverage insu
         Opt { group: 1, ..val(&["--cmd"]) },
         Opt { group: 1, ..val(&["--export-contracts"]) },
         val(&["--plan"]),
+        flag(&["--continue-on-violation"]),
         val(&["--pbt"]),
         opt(&["--pbt-strategy"], Nargs::One, Ty::Choice(&["random", "coverage", "mutation"])),
         val(&["--mutation-action"]),
