@@ -50,6 +50,7 @@ SMOKE_TESTS = (
     "test_composition_incremental",
     "test_composition_refinement",
     "test_composition_partitions",
+    "test_composition_impact",
     "test_recovery",
     "test_interactions",
     "test_blind_interactions",

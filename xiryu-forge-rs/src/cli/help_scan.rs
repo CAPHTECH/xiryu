@@ -231,12 +231,17 @@ pub(crate) const COMPOSE: Cmd = cmd(
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
 require, forbid and external. Full search observes all state variables.
-  --strategy MODE full (default), auto, refine or refine-cached. Comparisons,
-                  external actions and --graph always use full.
+  --strategy MODE full (default), auto, impact, refine or refine-cached.
+                  Comparisons, external actions and --graph always use full.
                   Without forbidden patterns, auto tries projections for required
                   actions and falls back to full. With forbidden patterns, auto
                   runs full first and retries with refine only on TupleLimit.
                   An inconclusive retry keeps the original full report.
+                  With forbidden patterns, impact checks each dependency scope
+                  by revalidating a cached graph or searching with the same
+                  limits per scope. Only a projected SAFE result updates
+                  .xiryu-cache/<MODEL basename>.impact.json beside MODEL.
+                  Otherwise, including without forbidden patterns, it runs full.
                   Explicit refine tries abstraction first for forbidden patterns,
                   splitting states on spurious paths. It falls back to full.
                   refine-cached uses full without forbidden patterns. Otherwise
@@ -248,7 +253,7 @@ require, forbid and external. Full search observes all state variables.
                   Each split or retry starts a new search with the same limits,
                   so total runtime can increase.
   --incremental   Implies auto without the refinement retry. Conflicts with full,
-                  refine and refine-cached. Replay cached witnesses from
+                  impact, refine and refine-cached. Replay cached witnesses from
                   .xiryu-cache beside MODEL and search on misses.
   --depth N       Maximum actions per path (default 32)
   --max-tuples N  Candidate tuples per search (default 10000)
@@ -258,6 +263,9 @@ require, forbid and external. Full search observes all state variables.
                   A completed refine-cached run uses
                   xiryu-compose-refinement-cached/v1 and lists the owners of
                   reused partitions in the reused array.
+                  Impact SAFE results use xiryu-compose-impact/v1 with checked
+                  and reused scopes. checked_states and validated_states count
+                  fresh and revalidated states, including overlaps per scope.
                   Reduced reachability SAFE results use
                   xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
                   with --incremental (checked_states counts fresh searches only).
