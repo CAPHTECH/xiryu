@@ -129,3 +129,17 @@ def snapshot(): return {{"saved": False}}
         driver.write_text("raise AssertionError('must not run')\n")
         self.assertIn("reset", self.scan("--driver", str(driver)))
         self.scan("--probe-python", sys.executable, "--driver", str(driver), code=2)
+
+    def test_driver_imports_source(self):
+        self.source.write_text("def reset(): pass\n")
+        driver = self.source.with_name("driver.py")
+        driver.write_text("""import client
+def reset(): pass
+def snapshot(): return {"saved": False}
+def step(action):
+    client.reset()
+    return "applied", None
+""")
+        rows = self.scan("--driver", str(driver), "--structure", "--probe-python", sys.executable,
+                         "--operation", "reset=submit", result="REVIEW_REQUIRED")
+        self.assertEqual(rows["reset"]["status"], "OBSERVED")

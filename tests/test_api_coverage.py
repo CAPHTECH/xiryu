@@ -117,3 +117,19 @@ def reset(): ...
         self.assertEqual(rows["retry"]["origin"], "alias_candidate")
         self.assertEqual(rows["retry"]["status"], "NOT_MEASURED")
         self.assertEqual(rows["send"]["status"], "OBSERVED")
+
+    def test_visible_callable_assignments(self):
+        # Q6. Assignment-only callables do not have a distinct traceable def.
+        symbols = api.inventory("""class Items:
+    def _get(self): ...
+    def _set(self, val): ...
+    value = property(_get, _set)
+    clear = lambda self: None
+    purge = clear
+    delete = purge
+    size = int(3)
+""")
+        self.assertEqual(set(symbols),
+                         {"Items.value", "Items.value[setter]", "Items.clear",
+                          "Items.purge", "Items.delete"})
+        self.assertTrue(all(lines is None for lines in symbols.values()))
