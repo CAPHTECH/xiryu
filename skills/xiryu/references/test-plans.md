@@ -718,7 +718,7 @@ still returns its source review. From a built checkout:
 x=xiryu-forge-rs/target/release/xiryu
 p=examples/api/coverage
 "$x" test source --api-coverage --domain protocol --source "$p/queue.py" \
-  --operation Queue.enqueue=submit "$p/model.dsl" "$p/obs.toml"
+  --driver "$p/queue.py" --operation Queue.enqueue=submit "$p/model.dsl" "$p/obs.toml"
 ```
 
 Expect COVERAGE_INSUFFICIENT (3). The Python source is parsed without
@@ -749,7 +749,7 @@ including indirect calls and rejected steps.
 |Status|Interpretation|
 |---|---|
 |UNMODELED|No action matched, even if another action called the symbol.|
-|NOT_MEASURED|Matched without a probe, or inherited built-in without a Python frame.|
+|NOT_MEASURED|Matched without a probe, or a built-in or alias without a distinct Python entry frame.|
 |UNEXERCISED|No call seen on the associated action, including actions that never ran.|
 |REJECTED_ONLY|Calls on that action occurred only during rejected steps.|
 |OBSERVED|At least one call on that action during an applied step.|
@@ -763,11 +763,15 @@ Review the bindings and replay `probe.plan` with conformance and a stdio
 driver when checking behavior. The example driver only exposes probe hooks.
 
 This inventory covers one Python file. It includes public module functions
-except reset, step and snapshot, and methods of top-level public classes,
-including common operators and container protocols. Both branches of
+and methods of top-level public classes,
+including common operators, context managers and container protocols.
+Module hooks reset, step and snapshot are excluded only when --driver
+names the same file. Setters and deleters have [setter] and [deleter]
+suffixes. Simple assignments such as put = enqueue to another definition
+in the same scope can appear as alias_candidate. Both branches of
 `if` definitions contribute to a single symbol. It also suggests callable
 methods from the review interpreter for direct bases spelled dict, list or
-set (`origin=builtin_candidate`, empty lines). A source definition takes
+set, including parameterized forms (`origin=builtin_candidate`, empty lines). A source definition takes
 precedence. Shadowed names and inactive branches can overstate the surface.
 Other inheritance, dynamic attributes, re-exports and nested classes can
 leave gaps. A call on another thread or outside step is not sampled.

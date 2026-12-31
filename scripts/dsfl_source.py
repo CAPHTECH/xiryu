@@ -122,7 +122,8 @@ def api_review(args):
         raise ValueError("--api-coverage cannot be combined with --propose")
     if args.probe_python and (not args.driver or args.driver.suffix != ".py"):
         raise ValueError("--probe-python requires --driver FILE.py")
-    symbols = api_coverage.inventory(native.read(args.source))
+    same_driver = args.driver is not None and args.driver.resolve() == args.source.resolve()
+    symbols = api_coverage.inventory(native.read(args.source), driver=same_driver)
     model = native.Model(args)
     bindings = api_coverage.bind(symbols, model.roles, args.operation)
     report = dict(schema="xiryu-api-coverage/v1", source=args.source.name,
@@ -132,7 +133,7 @@ def api_review(args):
         report["structure"] = structure.audit(args)
     traces = None
     if args.probe_python:
-        by_line = {line: name for name, lines in symbols.items() for line in lines}
+        by_line = {line: name for name, lines in symbols.items() for line in lines or ()}
         probe = structure.run(args, model, report["structure"], by_line, [])
         report["probe"] = probe
         traces = probe["traces"]
@@ -164,7 +165,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, epilog="For saved evidence use test source --read-review DIR --help")
     source_options(p)
     p.add_argument("--api-coverage", action="store_true",
-                   help="compare all public Python candidates with actions and sampled calls; "
+                   help="compare public Python candidates with actions and sampled calls; "
                         "--operation SYMBOL=ACTION binds without filtering")
     p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")
     p.add_argument("--probe-python", metavar="PYTHON", help="execute a trusted Python driver twice with --structure")

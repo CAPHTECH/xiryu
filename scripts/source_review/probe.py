@@ -60,7 +60,7 @@ def bucket(value, site):
 def describe(frame, symbols, source, sites, paired=False, extended=False):
     code = frame.f_code
     symbol = symbols.get(code.co_firstlineno)
-    if not symbol or code.co_name != symbol.split(".")[-1] or str(Path(code.co_filename).resolve()) != source:
+    if not symbol or code.co_name != symbol.split(".")[-1].partition("[")[0] or str(Path(code.co_filename).resolve()) != source:
         return None
     values = arguments(frame)
     inputs = {k: shapes(v) for k, v in values.items()}

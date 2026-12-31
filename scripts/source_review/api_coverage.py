@@ -3,6 +3,8 @@ import ast
 
 
 _PROTOCOLS = {
+    "__enter__", "__exit__", "__aenter__", "__aexit__", "__await__",
+    "__get__", "__set__", "__delete__", "__set_name__",
     "__getitem__", "__setitem__", "__delitem__", "__missing__", "__contains__",
     "__len__", "__length_hint__", "__iter__", "__next__", "__reversed__",
     "__aiter__", "__anext__", "__call__", "__bool__", "__index__", "__hash__",
@@ -17,49 +19,77 @@ _PROTOCOLS = {
 
 
 _BUILTINS = {"dict": dict, "list": list, "set": set}
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def _public_method(name):
     return not name.startswith("_") or name in _PROTOCOLS
 
 
-def _definitions(body):
-    """Expand conditional branches without descending into nested scopes."""
-    for node in body:
-        if isinstance(node, ast.If):
-            yield from _definitions(node.body)
-            yield from _definitions(node.orelse)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+def _builtin_candidates(node):
+    for base in node.bases:
+        if isinstance(base, ast.Subscript):
+            base = base.value
+        if isinstance(base, ast.Name) and base.id in _BUILTINS:
+            for name, member in vars(_BUILTINS[base.id]).items():
+                if _public_method(name) and callable(member):
+                    yield f"{node.name}.{name}"
+
+
+def _definitions(scope):
+    """Expand compound statements, stopping at each new lexical scope."""
+    for node in ast.iter_child_nodes(scope):
+        if isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign)):
             yield node
+        elif not isinstance(node, ast.expr):
+            yield from _definitions(node)
 
 
-def inventory(text):
-    """Map symbols to first lines including decorators, or [] for builtin candidates."""
+def _method_name(node):
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Attribute) and decorator.attr in {"setter", "deleter"}:
+            return f"{node.name}[{decorator.attr}]"
+    return node.name
+
+
+def inventory(text, *, driver=True):
+    """Map symbols to first lines, [] for builtin candidates, None for aliases."""
     symbols = {}
+    aliases = set()
 
-    def record(name, node):
-        first = node.decorator_list[0] if node.decorator_list else node
-        symbols.setdefault(name, []).append(first.lineno)
+    def collect(scope, prefix=""):
+        def public(name):
+            if prefix:
+                return _public_method(name)
+            return not name.startswith("_") and not (driver and name in {"step", "reset", "snapshot"})
 
-    for node in _definitions(ast.parse(text).body):
-        if node.name.startswith("_"):
-            continue
-        if isinstance(node, ast.ClassDef):
-            for base in node.bases:
-                if isinstance(base, ast.Name) and base.id in _BUILTINS:
-                    for name, member in vars(_BUILTINS[base.id]).items():
-                        if _public_method(name) and callable(member):
-                            symbols.setdefault(f"{node.name}.{name}", [])
-            for method in _definitions(node.body):
-                if isinstance(method, ast.ClassDef):
+        definitions = list(_definitions(scope))
+        functions = {node.name for node in definitions if isinstance(node, _FUNCTIONS)}
+        for node in definitions:
+            if isinstance(node, ast.ClassDef):
+                if prefix or node.name.startswith("_"):
                     continue
-                if _public_method(method.name):
-                    record(f"{node.name}.{method.name}", method)
-        elif node.name not in {"step", "reset", "snapshot"}:
-            record(node.name, node)
+                for candidate in _builtin_candidates(node):
+                    symbols.setdefault(candidate, [])
+                collect(node, f"{node.name}.")
+            elif isinstance(node, _FUNCTIONS):
+                if public(node.name):
+                    name = _method_name(node) if prefix else node.name
+                    first = node.decorator_list[0] if node.decorator_list else node
+                    symbols.setdefault(prefix + name, []).append(first.lineno)
+            elif isinstance(node.value, ast.Name) and node.value.id in functions:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    if isinstance(target, ast.Name) and public(target.id):
+                        aliases.add(prefix + target.id)
+
+    collect(ast.parse(text))
+    for alias in aliases:
+        if not symbols.get(alias):
+            symbols[alias] = None
     if not symbols:
         raise ValueError("no public Python operations found")
-    return {name: sorted(symbols[name]) for name in sorted(symbols)}
+    return {name: sorted(lines) if lines else lines for name, lines in sorted(symbols.items())}
 
 
 def bind(symbols, roles, overrides):
@@ -109,6 +139,9 @@ def summarize(symbols, bindings, traces):
     for symbol in sorted(symbols):
         action, binding = bindings[symbol]
         lines = symbols[symbol]
+        origin = "source" if lines else "builtin_candidate"
+        if lines is None:
+            origin = "alias_candidate"
         if action is None:
             status = "UNMODELED"
         elif traces is None or not lines:
@@ -121,8 +154,8 @@ def summarize(symbols, bindings, traces):
             status = "UNEXERCISED"
         counts[status] += 1
         operations.append({
-            "symbol": symbol, "lines": lines, "binding": binding,
-            "origin": "source" if lines else "builtin_candidate",
+            "symbol": symbol, "lines": lines or [], "binding": binding,
+            "origin": origin,
             "action": action, "status": status, "observed_via": sorted(via[symbol]),
         })
     return {"counts": counts, "operations": operations}
