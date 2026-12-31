@@ -393,3 +393,24 @@ serve(reset, step, lambda: state)
         doc = self.suite(*paths, "--observe=v", "--max-tuples=5", code=3)
         self.assertEqual(doc["reason"], "CommonLimit")
         self.assertEqual(self.suite(*paths, "--observe=v", "--max-tuples=6")["difference_count"], 1)
+
+    def test_suite_charges_hidden_prefix_across_cases_and_names_the_failing_case(self):
+        # Each probe first synchronizes three 40-value assignments. 78
+        # repetitions fit the 5,000,000 checks, the 79th exceeds them.
+        (self.root / "set.dsl").write_text(
+            "mode bmc\nsteps 1\nint n 0..39\ninit n == 0\n"
+            "action setmax: n == 0 => next.n == 39\nforbid false\n")
+        components = {k: {"domain": "protocol", "spec": "set.dsl"} for k in "abc"}
+        options = dict(sync=[[f"{k}.setmax" for k in "abc"]], require=["a.setmax"],
+                       guards={f"x.check{i}": {"a.n": 39} for i in range(79)})
+        paths = []
+        for name, guard in [("old", "true"), ("model", "false")]:
+            actions = "".join(f"action check{i}: {guard} => true\n" for i in range(79))
+            source = f"mode bmc\nsteps 1\nvar flag\ninit not flag\n{actions}forbid false\n"
+            paths.append(self.stock(name, source, components={**components, "x": name + ".xry"}, **options))
+        proc = run_xiryu(*PLAN, "--against", str(paths[0]), "--compose", str(paths[1]),
+                         "--observe=x", "--cover-differences", "--out", str(self.out))
+        self.assertEqual(proc.returncode, 2, proc)
+        self.assertFalse(self.out.exists())
+        self.assertIn("state checks", proc.stderr)
+        self.assertIn("old: product/difference/79 step 1", proc.stderr)
