@@ -231,24 +231,33 @@ pub(crate) const COMPOSE: Cmd = cmd(
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
 require, forbid and external. Full search observes all state variables.
-  --strategy MODE full (default), auto or refine. Comparisons, external actions
-                  and --graph always use full.
+  --strategy MODE full (default), auto, refine or refine-cached. Comparisons,
+                  external actions and --graph always use full.
                   Without forbidden patterns, auto tries projections for required
                   actions and falls back to full. With forbidden patterns, auto
                   runs full first and retries with refine only on TupleLimit.
                   An inconclusive retry keeps the original full report.
                   Explicit refine tries abstraction first for forbidden patterns,
                   splitting states on spurious paths. It falls back to full.
-                  Limits apply per search. Each split restarts the search, so
-                  repeated splits can increase total runtime.
-  --incremental   Implies auto without the refinement retry. Conflicts with full
-                  and refine. Replay cached witnesses from .xiryu-cache beside
-                  MODEL and search on misses.
+                  refine-cached uses full without forbidden patterns. Otherwise
+                  it checks the current model with saved partitions, retries
+                  without hints if inconclusive, then falls back to full.
+                  Only a completed refinement updates the cache beside MODEL
+                  at .xiryu-cache/<MODEL basename>.partitions.json.
+                  Read failures count as misses. Write failures only warn.
+                  Each split or retry starts a new search with the same limits,
+                  so total runtime can increase.
+  --incremental   Implies auto without the refinement retry. Conflicts with full,
+                  refine and refine-cached. Replay cached witnesses from
+                  .xiryu-cache beside MODEL and search on misses.
   --depth N       Maximum actions per path (default 32)
   --max-tuples N  Candidate tuples per search (default 10000)
   --json          Emit xiryu-compose/v1 for full search. A conclusive refinement
-                  (explicit or via auto) uses xiryu-compose-refinement/v1 with
+                  (refine or via auto) uses xiryu-compose-refinement/v1 with
                   round counts, splits and concrete violation traces.
+                  A completed refine-cached run uses
+                  xiryu-compose-refinement-cached/v1 and lists the owners of
+                  reused partitions in the reused array.
                   Reduced reachability SAFE results use
                   xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
                   with --incremental (checked_states counts fresh searches only).

@@ -6,8 +6,9 @@ use crate::compose::contracts::{incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::refinement_spec::Refinement;
-use crate::compose::{refine, Limits, Product, Report, Status, Trace, Value};
+use crate::compose::{cached_refine, refine, Limits, Product, Report, Status, Trace, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use xiryu_decl_ir::VarValues;
 
 fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
@@ -479,25 +480,34 @@ fn reduced_output(report: Reduction, json: bool, owners: Option<(&[String], &[St
     }
 }
 
+fn read_cache(manifest: &Path, suffix: &str) -> (PathBuf, Option<Json>) {
+    let mut name = manifest.file_name().unwrap_or_default().to_owned();
+    name.push(suffix);
+    let path = manifest.with_file_name(".xiryu-cache").join(name);
+    let cache = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| crate::json::parse_json(&text).ok());
+    (path, cache)
+}
+
+fn write_cache(path: &Path, cache: &Json) {
+    if let Err(error) = crate::xry_meta::atomic_write_json_file(path, cache) {
+        eprintln!("[xiryu] WARNING: cannot update composition cache: {error}");
+    }
+}
+
 fn incremental_output(
     manifest: &Path,
     model: &Product,
     limits: Limits,
     json: bool,
 ) -> Result<Option<String>, String> {
-    let mut name = manifest.file_name().unwrap_or_default().to_owned();
-    name.push(".cache.json");
-    let path = manifest.with_file_name(".xiryu-cache").join(name);
-    let cache = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| crate::json::parse_json(&text).ok());
+    let (path, cache) = read_cache(manifest, ".cache.json");
     let Some(report) = incremental(model, limits, cache.as_ref())? else {
         return Ok(None);
     };
     if !report.checked.is_empty() {
-        if let Err(error) = crate::xry_meta::atomic_write_json_file(&path, &report.cache) {
-            eprintln!("[xiryu] WARNING: cannot update composition cache: {error}");
-        }
+        write_cache(&path, &report.cache);
     }
     Ok(Some(reduced_output(
         report.reduction,
@@ -511,6 +521,7 @@ fn refinement_output(
     columns: &Columns,
     report: Refinement,
     json: bool,
+    reused: Option<&[String]>,
 ) -> Result<(u8, String), String> {
     let (result, code) = if report.violations.is_empty() {
         ("SAFE", 0)
@@ -549,19 +560,30 @@ fn refinement_output(
             .collect::<Result<_, String>>()?,
     );
     let output = if json {
-        let doc = obj([
-            ("schema", Json::Str("xiryu-compose-refinement/v1".into())),
+        let schema = if reused.is_some() {
+            "xiryu-compose-refinement-cached/v1"
+        } else {
+            "xiryu-compose-refinement/v1"
+        };
+        let mut doc = obj([
+            ("schema", Json::Str(schema.into())),
             ("result", Json::Str(result.into())),
             ("exit_code", Json::Int(code.into())),
             ("round_states", round_states),
             ("splits", splits),
             ("violations", violations),
         ]);
+        if let (Some(owners), Json::Object(fields)) = (reused, &mut doc) {
+            fields.push(("reused".into(), strings(owners)));
+        }
         doc.to_json_string() + "\n"
     } else {
+        let details = reused.map_or_else(String::new, |owners| {
+            format!("Partitions reused: {}\n", strings(owners).to_json_string())
+        });
         format!(
             "Abstract states per round: {}\nSplits: {}\nConcrete violations: {}\n\
-             [xiryu] Result: {result}\n\
+             {details}[xiryu] Result: {result}\n\
              [xiryu] Scope: product safety and required action reachability (refinement)\n",
             round_states.to_json_string(),
             splits.to_json_string(),
@@ -576,6 +598,7 @@ enum Mode {
     Auto,
     Incremental,
     Refine,
+    RefineCached,
 }
 
 fn evaluate(
@@ -613,7 +636,19 @@ fn evaluate(
         let output = match mode {
             Mode::Refine if !model.rules.is_empty() => {
                 if let Some(report) = refine(model, limits).map_err(error)? {
-                    return refinement_output(model, columns, report, json);
+                    return refinement_output(model, columns, report, json, None);
+                }
+                None
+            }
+            Mode::RefineCached if !model.rules.is_empty() => {
+                let (path, cache) = read_cache(Path::new(candidate), ".partitions.json");
+                if let Some(run) = cached_refine(model, limits, cache.as_ref()).map_err(error)? {
+                    let output =
+                        refinement_output(model, columns, run.report, json, Some(&run.reused))?;
+                    if cache.as_ref() != Some(&run.cache) {
+                        write_cache(&path, &run.cache);
+                    }
+                    return Ok(output);
                 }
                 None
             }
@@ -623,7 +658,7 @@ fn evaluate(
             Mode::Auto | Mode::Incremental => reduce(model, limits)
                 .map_err(error)?
                 .map(|r| reduced_output(r, json, None)),
-            Mode::Full | Mode::Refine => None,
+            Mode::Full | Mode::Refine | Mode::RefineCached => None,
         };
         if let Some(text) = output {
             return Ok((0, text));
@@ -638,7 +673,7 @@ fn evaluate(
         && new.report.status == Status::TupleLimit
     {
         if let Some(report) = refine(&new.model, limits).map_err(error)? {
-            return refinement_output(&new.model, &new.columns, report, json);
+            return refinement_output(&new.model, &new.columns, report, json, None);
         }
     }
     let complete = new.complete() && old.as_ref().is_none_or(Side::complete);
@@ -721,7 +756,12 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
                     "full" => Mode::Full,
                     "auto" => Mode::Auto,
                     "refine" => Mode::Refine,
-                    _ => return Err(CliErr::msg("--strategy: expected full, auto or refine")),
+                    "refine-cached" => Mode::RefineCached,
+                    _ => {
+                        return Err(CliErr::msg(
+                            "--strategy: expected full, auto, refine or refine-cached",
+                        ))
+                    }
                 };
                 if strategy != "auto" {
                     conflict = Some(strategy);
