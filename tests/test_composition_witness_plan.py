@@ -112,3 +112,72 @@ class WitnessPlan(unittest.TestCase):
             paths[-1].write_text(json.dumps({"components": {"v": f"{name}.xry"}, "require": ["v.reserve"]}))
         doc = self.generate(*paths, "--observe=v", "--refusals", code=3)
         self.assertEqual(doc["reason"], "NoCommonPath")
+
+    def stock(self, name, source, **options):
+        (self.root / f"{name}.xry").write_text(source)
+        path = self.root / f"{name}.json"
+        path.write_text(json.dumps({"components": {"v": f"{name}.xry"},
+                                    "require": ["v.reserve"], **options}))
+        return path
+
+    def drive(self, side, script, code=0):
+        folder = self.out / side
+        adapter = EXAMPLES / "conformance/payment"
+        driver = self.root / "driver.py"
+        driver.write_text(f"import sys\nsys.path.insert(0, {str(adapter)!r})\n"
+                          "from stdio_driver import serve\n" + script)
+        cmd = shlex.join([sys.executable, "-B", str(driver)])
+        proc = run_xiryu("conformance", "--domain", "protocol", str(folder / "model.dsl"),
+                         str(folder / "obs.toml"), "--plan", str(folder / "plan.json"),
+                         "--json", "--cmd", cmd)
+        self.assertEqual(proc.returncode, code, proc)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["status"], "CONFORMS" if code == 0 else "CONFORMANCE_VIOLATED")
+        return report
+
+    def test_reset_only_is_checked_without_driving_actions(self):
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        old = self.stock("empty", source)
+        new = self.stock("full", source.replace("init not reserved", "init reserved"))
+        self.assertEqual(self.generate(old, new, "--observe=v")["actions"], [])
+        for side, value in [("old", False), ("model", True)]:
+            cmd = "serve(lambda: None, None, lambda: dict(v_reserved={}))"
+            report = self.drive(side, cmd.format(value))
+            self.assertEqual(report["stats"]["steps"], 0)
+            self.assertEqual(report["plan"]["results"][0]["observations"],
+                             [{"op": "reset", "state": {"v_reserved": value}, "candidates": 1}])
+            self.drive(side, cmd.format(not value), code=1)
+
+    def test_sync_order_and_hidden_partner(self):
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        args = dict(components={"v": "stock.xry", "h": "stock.xry"}, require=[],
+                    forbid={"split": {"v.reserved": True, "h.reserved": False}})
+        group = ["h.reserve", "v.reserve"]
+        sync = [group, ["h.release", "v.release"]]
+        old = self.stock("stock", source, **args, sync=sync)
+        new = self.stock("blocked", source, **args, sync=[g[::-1] for g in sync],
+                         guards={"h.reserve": {"h.reserved": True}})
+        doc = self.generate(old, new, "--observe=v")
+        self.assertEqual(doc["witness"][1]["actions"], ["v.reserve"])
+        self.assertEqual(doc["actions"], [group])
+        for side, outcome in [("old", "applied"), ("model", "rejected")]:
+            report = self.drive(side, f"""
+state = dict(v_reserved=False, h_reserved=False)
+def step(action):
+    assert action == 'h_reserve_and_v_reserve'
+    state.update(v_reserved={side == 'old'}, h_reserved={side == 'old'})
+    return '{outcome}', None
+serve(lambda: None, step, lambda: state)
+""")
+            self.assertEqual(report["stats"][outcome], 1)
+
+    def test_blocked_and_unsupported_side(self):
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        good = self.stock("good", source)
+        blocked = self.stock("blocked", source, guards={"v.reserve": {"v.reserved": True}})
+        doc = self.generate(good, blocked, "--observe=v", code=1)
+        self.assertEqual((doc["result"], doc["reason"]), ("BLOCKED", "model"))
+        many = self.stock("many", source.replace("init not reserved", "init true"))
+        nd = self.stock("nd", source.replace("=> next.reserved", "=> havoc(reserved)"))
+        self.assertIn("old: a fixed plan needs a unique reset", self.generate(many, good, "--observe=v", code=2))
+        self.assertIn("model: a fixed plan needs deterministic", self.generate(good, nd, "--observe=v", code=2))
