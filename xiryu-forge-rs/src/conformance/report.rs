@@ -220,6 +220,9 @@ impl Report {
             ),
             ("COVERAGE_INSUFFICIENT", _) => "the driven episodes conform, but some drivable action was never applied \
                  (--require-action-coverage); dynamic conformance, not a proof".into(),
+            ("INVALID_TRACE", _) if self.results.iter().any(|r| r.status == "CONFORMANCE_VIOLATED") => {
+                format!("a driven state could not be projected ({reason}), earlier violations are recorded in plan.results")
+            }
             ("INVALID_TRACE", _) => {
                 format!("not a proof: a driven state could not be projected ({reason}), conformance not judged")
             }

@@ -92,6 +92,8 @@ resets before `reject_third_retry`, which runs five steps. It gets
 `NEVER_APPLIED` because the driver never accepted an enabled retry across
 the run. This run-wide finding has no single failing step. It can replace
 a contributing case's incomplete result but preserves a direct violation.
+An `applied` answer that fails the transition check still counts in the
+driver statistics, but cannot satisfy a probe's acceptance requirement.
 
 The report sets `settings.continue_on_violation` to true. Each case stops
 at its first violation. Step 0 means reset and has no action. The top-level
@@ -99,8 +101,10 @@ at its first violation. Step 0 means reset and has no action. The top-level
 later case passes or is incomplete. Other failures have case summaries.
 An invalid projection (5) or a driver-reported `IMPLEMENTATION_ERROR` (1)
 stops execution and takes precedence at the top level. Later cases remain
-`NOT_RUN`. Protocol, timeout, resource and process errors still give no
-verdict (2). The checking budget spans the run. Only driven steps are
+`NOT_RUN`. The run-wide `NEVER_APPLIED` check is skipped on these terminal
+findings, so a prior case's `PASS` covers only its local checks.
+Protocol, timeout, resource and process errors give no verdict or report
+(2), even after earlier violations. The checking budget spans the run. Only driven steps are
 checked. A reset does not undo external side effects.
 
 ## Generate, replay and reduce

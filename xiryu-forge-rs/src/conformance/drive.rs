@@ -577,14 +577,18 @@ pub(crate) fn drive_with_policy(
         // An unreached witness creates no obligation; a probe that was never applied must still be reported.
         let never: Vec<usize> = match &planned {
             None => d.judge.never_applied(),
+            Some(c) if !no_violation => {
+                // A continued run can contain an invalid "applied" answer. Only
+                // steps accepted by the judge reached the observation rows.
+                let applied: HashSet<_> = c.results.iter().flat_map(|r| &r.rows)
+                    .filter(|r| r.applied).filter_map(|r| r.action).collect();
+                c.probes.keys().copied().filter(|a| !applied.contains(a)).collect()
+            }
             Some(c) => c.probes.keys().copied().filter(|&a| d.judge.stats[a].applied == 0).collect(),
         };
-        if !never.is_empty() {
-            if let Some(c) = &mut planned {
-                for e in never.iter().flat_map(|a| &c.probes[a]) {
-                    if c.results[*e].failure.is_some() {
-                        continue;
-                    }
+        if let Some(c) = &mut planned {
+            for e in never.iter().flat_map(|a| &c.probes[a]) {
+                if c.results[*e].failure.is_none() {
                     c.results[*e].status = "CONFORMANCE_VIOLATED";
                     c.results[*e].reason = Some("NEVER_APPLIED");
                 }
