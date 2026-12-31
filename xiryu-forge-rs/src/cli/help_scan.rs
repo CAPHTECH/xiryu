@@ -226,7 +226,7 @@ pub(crate) const PROVE: Cmd = cmd(
 
 pub(crate) const COMPOSE: Cmd = cmd(
     r#"usage: xiryu compose [-h] [--strategy MODE] [--incremental] [--depth N]
-                     [--max-tuples N] [--json] [--graph] [OLD] MODEL
+                     [--max-tuples N] [--json] [--graph] [--observe OWNER] [OLD] MODEL
 
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
@@ -276,6 +276,13 @@ require, forbid and external. Full search observes all state variables.
                   xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
                   with --incremental (checked_states counts fresh searches only).
   --graph         Export the reachable graph for one SAFE model with --json
+  --observe OWNER Compare finite histories of actions and public states for
+                  this owner in OLD and MODEL. Repeat for joint observation.
+                  --max-tuples separately caps distinct pairs of state sets.
+                  DIFFERENT gives a shortest witness and CHANGED. A cutoff
+                  gives INCOMPLETE. EQUIVALENT keeps the full verdict.
+                  With --json, xiryu-compose-observation/v1 includes full_result
+                  and observation alongside the full comparison.
 Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable,
 3 INCOMPLETE. A match requires two safe complete products."#,
     &[
@@ -285,6 +292,7 @@ Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable
         int(&["--max-tuples"]),
         flag(&["--json"]),
         flag(&["--graph"]),
+        val(&["--observe"]),
     ],
 );
 

@@ -566,6 +566,60 @@ change and still requires withdrawal to remain reachable. Run
 and the mismatched drivers. These serial checks leave published content identity,
 atomicity and concurrent schedules unchecked.
 
+## Compare visible histories
+
+Use `compose --observe OWNER OLD MODEL` to check whether a difference
+is visible to selected components. Repeat `--observe` for a joint view.
+Both models must have comparable columns, including hidden ones. Specify
+component names present in both models. A single manifest, an unknown name
+or `--graph` with this comparison is an error (2).
+
+Try the editorial example with a release build and CaDiCaL. Both versions
+are safe under their own policies. Only the revised policy allows a draft
+to reopen while its page stays online.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-change
+old="$d/original.json"
+new="$d/reopened.json"
+"$x" compose --json --observe site "$old" "$new"                  # EQUIVALENT, CHANGED (1)
+"$x" compose --json --observe draft "$old" "$new"                 # EQUIVALENT, CHANGED (1)
+"$x" compose --json --observe site --observe draft "$old" "$new"  # DIFFERENT, CHANGED (1)
+"$x" compose --json --observe site --max-tuples 1 "$old" "$new"   # INCOMPLETE (3)
+```
+
+Each component alone can still alternate between its two states.
+Together they expose a history possible only in `model`: approve, publish,
+reopen. The page stays online as the draft returns to editing. Look at
+`delta.regressions.violations.live_draft` even when the site view agrees.
+
+Read `xiryu-compose-observation/v1` in two parts.
+
+- `full_result`, `old`, `model` and `delta` retain the ordinary comparison,
+  including hidden changes, blocked requirements and violations. The report
+  is unsuitable for redacting private information.
+- `observation.owners` lists the selected names once in sorted order.
+  `observation.result` is EQUIVALENT for equal finite history sets or DIFFERENT
+  for a difference. For DIFFERENT, `only_in` identifies `old` or `model` and
+  `witness` gives one shortest distinguishing history by visible step count.
+  Its first frame gives the selected initial state and empty actions.
+  Each later frame gives the selected actions of one atomic group and the
+  resulting public state of all selected components. Visible self-loops count.
+  The other members of a synchronized group are omitted. Steps involving
+  only hidden components are silent. This view compares possible executions
+  and excludes refusals, timing, fairness, infinite behavior and implementation
+  conformance.
+
+The checker keeps all possible internal states after each observed prefix,
+including those reached by hidden steps. This can require exponentially many
+pairs of state sets. `--max-tuples` limits each product search and separately
+the number of distinct pairs. A product cutoff gives `reason: ProductLimit`,
+a pair cutoff gives `reason: PairLimit`. In either case the observation and
+overall verdict are INCOMPLETE (3). Inapplicable reason, side and witness
+fields are null. DIFFERENT gives CHANGED (1). EQUIVALENT keeps the ordinary
+verdict and exit code, so equality alone does not establish safety.
+
 ## Check exploration limits
 
 Before raising limits on a product of many components, check which combinations
@@ -578,7 +632,8 @@ The [measurements](../../../research/composition-limits/README.md) include graph
 serialization. A missing graph after a cutoff leaves the edge count unknown.
 Adding synchronization changes the allowed histories and can hide a violation.
 The final projection illustrates the loss of a distinction when only the public
-site is observed. It does not establish equivalence under partial observation.
+site is observed. Use [visible histories](#compare-visible-histories) to
+check all finite prefixes under an explicit observation choice.
 
 ## Evaluate local checks
 

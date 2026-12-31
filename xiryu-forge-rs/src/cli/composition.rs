@@ -6,9 +6,10 @@ use crate::compose::contracts::strategy_spec::{Reduction, Strategy};
 use crate::compose::contracts::{impact, incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
+use crate::compose::observation_spec::{Observation, OnlyIn};
 use crate::compose::refinement_spec::Refinement;
 use crate::compose::{
-    cached_refine, recheck, refine, Limits, Product, Report, Status, Trace, Value,
+    cached_refine, compare_observed, recheck, refine, Limits, Product, Report, Status, Trace, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -475,6 +476,48 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
+fn observation_json(
+    owners: &BTreeSet<String>,
+    observation: Observation,
+    old: &Columns,
+    model: &Columns,
+) -> Json {
+    let cutoff = |s: &str| ("INCOMPLETE", Json::Null, Json::Null, Json::Str(s.into()));
+    let (result, only_in, witness, reason) = match observation {
+        Observation::Equivalent => ("EQUIVALENT", Json::Null, Json::Null, Json::Null),
+        Observation::Different(side, frames) => {
+            let (name, columns) = match side {
+                OnlyIn::Old => ("old", old),
+                OnlyIn::Model => ("model", model),
+            };
+            let path = frames
+                .iter()
+                .map(|frame| {
+                    obj([
+                        ("actions", strings(&frame.actions)),
+                        ("state", state_json(&frame.state, columns)),
+                    ])
+                })
+                .collect();
+            (
+                "DIFFERENT",
+                Json::Str(name.into()),
+                Json::Array(path),
+                Json::Null,
+            )
+        }
+        Observation::ProductLimit => cutoff("ProductLimit"),
+        Observation::PairLimit => cutoff("PairLimit"),
+    };
+    obj([
+        ("owners", strings(owners)),
+        ("result", Json::Str(result.into())),
+        ("only_in", only_in),
+        ("witness", witness),
+        ("reason", reason),
+    ])
+}
+
 fn reduced_output(report: Reduction, json: bool, owners: Option<(&[String], &[String])>) -> String {
     let strategy = match report.strategy {
         Strategy::Local => "local",
@@ -688,7 +731,11 @@ fn evaluate(
     json: bool,
     graph: bool,
     mode: Mode,
+    owners: &BTreeSet<String>,
 ) -> Result<(u8, String), String> {
+    if !owners.is_empty() && files.len() != 2 {
+        return Err("--observe requires OLD MODEL".into());
+    }
     if graph && (!json || files.len() != 1) {
         return Err("--graph requires --json and one model".into());
     }
@@ -707,6 +754,13 @@ fn evaluate(
         for (key, values) in base.1.iter().chain(&after.1) {
             if !matches!(values, VarValues::Empty) && base.1.get(key) != after.1.get(key) {
                 return Err(format!("incomparable declared values for {key}"));
+            }
+        }
+        for owner in owners {
+            for product in [&base.0, &after.0] {
+                if !product.domains.iter().any(|d| &d.name == owner) {
+                    return Err(format!("--observe: unknown owner {owner:?}"));
+                }
             }
         }
     }
@@ -763,7 +817,7 @@ fn evaluate(
         .map(Side::summary)
         .transpose()?
         .unwrap_or(Json::Null);
-    let (new, delta) = if let Some(mut old) = old {
+    let (new, delta, observation) = if let Some(mut old) = old {
         if recheck(&old.model, &after.0, &mut old.report).map_err(error)? {
             let (model, columns, external) = after;
             let new = Side {
@@ -773,7 +827,8 @@ fn evaluate(
                 external,
             };
             let delta = compare(&old.model, &old.external, None, &new)?;
-            (new, delta)
+            let observed = (!owners.is_empty()).then_some((Observation::Equivalent, old.columns));
+            (new, delta, observed)
         } else {
             let new = explore((candidate, after))?;
             let delta = if old_complete && new.complete() {
@@ -781,10 +836,14 @@ fn evaluate(
             } else {
                 Json::Null
             };
-            (new, delta)
+            let observed = (!owners.is_empty()).then(|| {
+                let outcome = compare_observed(&old.report, &new.report, owners, limits.tuples);
+                (outcome, old.columns)
+            });
+            (new, delta, observed)
         }
     } else {
-        (explore((candidate, after))?, Json::Null)
+        (explore((candidate, after))?, Json::Null, None)
     };
     if can_reduce
         && matches!(mode, Mode::Auto)
@@ -799,7 +858,7 @@ fn evaluate(
         }
     }
     let complete = new.complete() && old_complete;
-    let (result, code) = if !complete {
+    let (full_result, full_code) = if !complete {
         ("INCOMPLETE", 3)
     } else if delta != Json::Null {
         ("CHANGED", 1)
@@ -812,6 +871,13 @@ fn evaluate(
     } else {
         ("SAFE", 0)
     };
+    let (result, code) = match &observation {
+        Some((Observation::ProductLimit | Observation::PairLimit, _)) => ("INCOMPLETE", 3),
+        Some((Observation::Different(..), _)) => ("CHANGED", 1),
+        _ => (full_result, full_code),
+    };
+    let observation = observation
+        .map(|(outcome, columns)| observation_json(owners, outcome, &columns, &new.columns));
     let mut current = new.summary()?;
     if graph && new.report.safe() {
         if let Json::Object(fields) = &mut current {
@@ -820,17 +886,24 @@ fn evaluate(
     }
     let mut lines = vec![];
     if json {
-        lines.push(
-            obj([
-                ("schema", Json::Str("xiryu-compose/v1".into())),
-                ("result", Json::Str(result.into())),
-                ("exit_code", Json::Int(code.into())),
-                ("old", previous),
-                ("model", current),
-                ("delta", delta),
-            ])
-            .to_json_string(),
-        );
+        let schema = if observation.is_some() {
+            "xiryu-compose-observation/v1"
+        } else {
+            "xiryu-compose/v1"
+        };
+        let mut doc = obj([
+            ("schema", Json::Str(schema.into())),
+            ("result", Json::Str(result.into())),
+            ("exit_code", Json::Int(code.into())),
+            ("old", previous),
+            ("model", current),
+            ("delta", delta),
+        ]);
+        if let (Some(observed), Json::Object(fields)) = (observation, &mut doc) {
+            fields.push(("full_result".into(), Json::Str(full_result.into())));
+            fields.push(("observation".into(), observed));
+        }
+        lines.push(doc.to_json_string());
     } else {
         if baseline.is_some() {
             lines.push(format!("Old: {}", previous.to_json_string()));
@@ -839,8 +912,15 @@ fn evaluate(
         if delta != Json::Null {
             lines.push(format!("Delta: {}", delta.to_json_string()));
         }
+        let scope = if let Some(observed) = observation {
+            lines.push(format!("Full result: {full_result}"));
+            lines.push(format!("Observation: {}", observed.to_json_string()));
+            "explicit product exploration and finite observed histories"
+        } else {
+            "explicit product exploration"
+        };
         lines.push(format!("[xiryu] Result: {result}"));
-        lines.push("[xiryu] Scope: explicit product exploration".into());
+        lines.push(format!("[xiryu] Scope: {scope}"));
     }
     Ok((code, lines.join("\n") + "\n"))
 }
@@ -855,6 +935,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     let mut mode = Mode::Full;
     let mut conflict = None;
     let mut reuse = false;
+    let mut owners = BTreeSet::new();
     let mut files = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -863,6 +944,9 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
             "--graph" if inline.is_none() => graph = true,
             "--json" if inline.is_none() => json = true,
             "--incremental" if inline.is_none() => reuse = true,
+            "--observe" => {
+                owners.insert(take_opt_val(args, &mut i, inline, flag)?.to_owned());
+            }
             "--strategy" => {
                 let strategy = take_opt_val(args, &mut i, inline, flag)?;
                 mode = match strategy {
@@ -910,7 +994,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         }
         mode = Mode::Incremental;
     }
-    evaluate(&files, limits, json, graph, mode).map_err(CliErr::msg)
+    evaluate(&files, limits, json, graph, mode, &owners).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {
