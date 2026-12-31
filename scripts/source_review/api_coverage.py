@@ -52,6 +52,20 @@ def _method_name(node):
     return node.name
 
 
+def _assignment_suffixes(value, known):
+    if isinstance(value, ast.Name):
+        return known.get(value.id, ())
+    if isinstance(value, ast.Lambda):
+        return ("",)
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "property":
+        accessors = {"fget": "", "fset": "[setter]", "fdel": "[deleter]"}
+        args = dict(zip(accessors, value.args))
+        args.update((kw.arg, kw.value) for kw in value.keywords)
+        return tuple(suffix for key, suffix in accessors.items()
+                     if key in args and not (isinstance(args[key], ast.Constant) and args[key].value is None))
+    return ()
+
+
 def inventory(text, *, driver=True):
     """Map symbols to first lines, [] for builtin candidates, None for aliases."""
     symbols = {}
@@ -63,9 +77,8 @@ def inventory(text, *, driver=True):
                 return _public_method(name)
             return not name.startswith("_") and not (driver and name in {"step", "reset", "snapshot"})
 
-        definitions = list(_definitions(scope))
-        functions = {node.name for node in definitions if isinstance(node, _FUNCTIONS)}
-        for node in definitions:
+        known = {}
+        for node in _definitions(scope):
             if isinstance(node, ast.ClassDef):
                 if prefix or node.name.startswith("_"):
                     continue
@@ -73,15 +86,19 @@ def inventory(text, *, driver=True):
                     symbols.setdefault(candidate, [])
                 collect(node, f"{node.name}.")
             elif isinstance(node, _FUNCTIONS):
+                known[node.name] = ("",)
                 if public(node.name):
                     name = _method_name(node) if prefix else node.name
                     first = node.decorator_list[0] if node.decorator_list else node
                     symbols.setdefault(prefix + name, []).append(first.lineno)
-            elif isinstance(node.value, ast.Name) and node.value.id in functions:
+            elif node.value is not None:
+                suffixes = _assignment_suffixes(node.value, known)
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for target in targets:
-                    if isinstance(target, ast.Name) and public(target.id):
-                        aliases.add(prefix + target.id)
+                    if isinstance(target, ast.Name):
+                        known[target.id] = suffixes
+                        if public(target.id):
+                            aliases.update(prefix + target.id + suffix for suffix in suffixes)
 
     collect(ast.parse(text))
     for alias in aliases:

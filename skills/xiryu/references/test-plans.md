@@ -767,14 +767,18 @@ and methods of top-level public classes,
 including common operators, context managers and container protocols.
 Module hooks reset, step and snapshot are excluded only when --driver
 names the same file. Setters and deleters have [setter] and [deleter]
-suffixes. Simple assignments such as put = enqueue to another definition
-in the same scope can appear as alias_candidate. Both branches of
+suffixes. Simple aliases of local functions, alias chains, lambdas and
+`property(...)` assignments can appear as `origin=alias_candidate`.
+These have no separate traceable definition in this report. Both branches of
 `if` definitions contribute to a single symbol. It also suggests callable
 methods from the review interpreter for direct bases spelled dict, list or
 set, including parameterized forms (`origin=builtin_candidate`, empty lines). A source definition takes
 precedence. Shadowed names and inactive branches can overstate the surface.
-Other inheritance, dynamic attributes, re-exports and nested classes can
-leave gaps. A call on another thread or outside step is not sampled.
+Other inheritance, class aliases, dynamic attributes, re-exports, nested
+classes, attribute assignments and arbitrary call results such as
+`send = wrap(_send)` can leave gaps. The protocol list excludes e.g.
+`__init__`, `__new__`, `__setattr__` and `__copy__`. A call on another
+thread or outside step is not sampled.
 
 ### Structural review
 
