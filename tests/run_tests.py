@@ -100,6 +100,8 @@ SMOKE_TESTS = (
     "test_dsfl_source",
     "test_api_coverage",
     "test_api_coverage_cli",
+    "test_api_candidates",
+    "test_api_candidates_cli",
     "test_dsfl_rank",
     "test_sdk_contract",
     "test_selftest.SelfConformance",

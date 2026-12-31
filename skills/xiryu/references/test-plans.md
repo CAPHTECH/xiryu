@@ -780,6 +780,74 @@ classes, attribute assignments and arbitrary call results such as
 `__init__`, `__new__`, `__setattr__` and `__copy__`. A call on another
 thread or outside step is not sampled.
 
+### Suggest tests for API gaps
+
+Add `--suggest-tests` to `test source --api-coverage` to turn gaps into
+reviewable test cases. It adds `test_candidates` to the JSON. It does not
+change coverage, run the suggestions, write files or import the source.
+An explicit `--probe-python` still runs the trusted driver twice. Without
+`--api-coverage`, the option is an input error (2).
+
+From a built checkout, inspect the queue example with jq:
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+"$x" test source --api-coverage --suggest-tests --domain protocol \
+  --source "$p/queue.py" --driver "$p/queue.py" --operation Queue.enqueue=submit \
+  "$p/model.dsl" "$p/obs.toml" >"$w/queue.json" || test "$?" = 3
+jq '.test_candidates.items[] | {symbol, status, case_id, assumption, python}' "$w/queue.json"
+```
+
+Expect COVERAGE_INSUFFICIENT (3) with three suggestions. Queue.enqueue
+has a submit case. The two UNMODELED methods have no case. Review the
+assumptions before copying any code. For Queue.count, initialize a fresh
+queue with items [7, 7] and call the suggested `check(queue)`. Discard the
+mapping union suggestion for Queue.__ior__ because this queue extends a
+list. A matching method name alone cannot establish a contract.
+
+- Each item preserves the symbol, action and status and gives a review step.
+  OBSERVED symbols are omitted. The four fixed Python examples cover
+  multiplicity and absence for count, mapping identity and key iteration
+  for `__ior__`, empty then nonempty `extend` and reversed empty-slice
+  assignment for `__setitem__`. They take a prepared subject and may mutate it. Other
+  operations have null python and assumption fields.
+- The shared `plan` is an ordinary fixed plan with one shortest available
+  input sequence per bound action with a coverage gap. Each sequence
+  ends in the corresponding action. Multiple items
+  may refer to one case. Without a probe it uses the same bounded model
+  search described below. With a probe it reuses sampled sequences, so a
+  case can reproduce a gap already seen. Check the driver binding and the
+  observed effects before interpreting results.
+- A null case_id means no replay case was generated. Unbound operations
+  need an action or a separate test. Check `plan_note` for unreachable
+  actions or probe limits. A model-wide probe limit prevents all replay cases,
+  even for otherwise simple actions. A null plan means no cases. A probe explicitly
+  requested outside its supported limits still fails with exit 2.
+
+For a replay with a trusted stdio driver, continue in the same shell:
+
+```sh
+p=research/observation/outbox
+"$x" test source --api-coverage --suggest-tests --domain protocol \
+  --source "$p/service.py" --driver "$p/service.py" \
+  "$p/model.dsl" "$p/reviewed.toml" >"$w/review.json" || test "$?" = 3
+(
+jq -e '.test_candidates.plan' "$w/review.json" >"$w/plan.json" || exit $?
+"$x" conformance --domain protocol "$p/model.dsl" "$p/reviewed.toml" \
+  --plan "$w/plan.json" --cmd "python3 -B $p/service.py"
+"$x" conformance --domain protocol "$p/model.dsl" "$p/reviewed.toml" \
+  --plan "$w/plan.json" --cmd "python3 -B $p/service.py missing_message"
+)
+```
+
+Expect source COVERAGE_INSUFFICIENT (3), then CONFORMS (0) and
+CONFORMANCE_VIOLATED (1). The latter intentionally omits the notification.
+This comparison covers only the sampled submit and its projected effects.
+CONFORMS cannot establish that a specific Python symbol ran. Recheck the
+binding and run an explicit probe to measure dispatch after a change.
+
 ### Structural review
 
 Use this when actions may be missing or an abstraction merges materially different states.

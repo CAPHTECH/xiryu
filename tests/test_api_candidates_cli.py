@@ -1,0 +1,140 @@
+"""#529. Suggested tests are separate from measurements and are never auto-run."""
+import json
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+import unittest
+
+from helpers import REPO, requires_cadical, requires_kernel, run_xiryu
+
+QUEUE = REPO / "examples/api/coverage"
+OUTBOX = REPO / "research/observation/outbox"
+
+
+@requires_cadical
+@requires_kernel
+class CandidateCli(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def compare(self, source, *flags, model=QUEUE/"model.dsl", obs=QUEUE/"obs.toml"):
+        args = ["--api-coverage", "--domain", "protocol", "--source", str(source),
+                *flags, str(model), str(obs)]
+        before = run_xiryu("test", "source", *args)
+        after = run_xiryu("test", "source", "--suggest-tests", *args)
+        self.assertEqual((before.returncode, after.returncode), (3, 3), after.stderr)
+        doc = json.loads(after.stdout)
+        extra = doc.pop("test_candidates")
+        self.assertEqual(doc, json.loads(before.stdout))
+        return extra
+
+    def test_static_guide(self):
+        source = QUEUE / "queue.py"
+        result = self.compare(source, "--driver", str(source), "--operation", "Queue.enqueue=submit")
+        rows = {i["symbol"]: i for i in result["items"]}
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows["Queue.enqueue"]["case_id"], result["plan"]["cases"][0]["id"])
+        self.assertIsNone(rows["Queue.count"]["case_id"])
+        self.assertTrue(rows["Queue.count"]["python"])
+        self.assertTrue(rows["Queue.__ior__"]["python"])
+
+    def test_probe_omits_observed(self):
+        source = QUEUE / "queue.py"
+        result = self.compare(source, "--driver", str(source), "--operation", "Queue.enqueue=submit",
+                              "--structure", "--probe-python", sys.executable)
+        self.assertEqual({x["symbol"] for x in result["items"]}, {"Queue.count", "Queue.__ior__"})
+        self.assertIsNone(result["plan"])
+
+    def test_replay_without_importing_source(self):
+        source = self.root / "untrusted.py"
+        source.write_text("raise RuntimeError('must not import')\ndef submit(): pass\n")
+        model, obs = OUTBOX / "model.dsl", OUTBOX / "reviewed.toml"
+        result = self.compare(source, model=model, obs=obs)
+        self.assertEqual(list(self.root.iterdir()), [source])
+        plan = self.root / "plan.json"
+        plan.write_text(json.dumps(result["plan"]))
+        cmd = shlex.join([sys.executable, "-B", str(OUTBOX / "service.py")])
+        for mode, code, verdict in [("", 0, "CONFORMS"), (" missing_message", 1, "CONFORMANCE_VIOLATED")]:
+            proc = run_xiryu("conformance", "--domain", "protocol", str(model), str(obs),
+                             "--plan", str(plan), "--cmd", cmd + mode)
+            self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
+            self.assertIn("[conformance] Result: " + verdict, proc.stdout)
+
+    def test_unavailable_path_preserves_review(self):
+        source = self.root / "source.py"
+        source.write_text("def submit(): pass\n")
+        model = self.root / "blocked.dsl"
+        model.write_text((QUEUE/"model.dsl").read_text().replace("submit: not saved", "submit: saved"))
+        result = self.compare(source, model=model)
+        self.assertIsNone(result["plan"])
+        self.assertTrue(result["plan_note"])
+        self.assertIsNone(result["items"][0]["case_id"])
+
+    def test_requires_api_coverage(self):
+        proc = run_xiryu("test", "source", "--suggest-tests", "--domain", "protocol",
+                         "--source", str(QUEUE/"queue.py"), str(QUEUE/"model.dsl"), str(QUEUE/"obs.toml"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse(proc.stdout)
+        self.assertIn("requires --api-coverage", proc.stderr)
+
+    def test_rejected_probe_reuses_planned_steps(self):
+        source = self.root / "driver.py"
+        source.write_text("""def submit(): pass
+def reset(): pass
+def snapshot(): return {"saved": False}
+def step(action):
+    submit()
+    return "rejected", None
+""")
+        args = ["--api-coverage", "--domain", "protocol", "--source", str(source),
+                "--driver", str(source), "--probe-python", sys.executable, "--structure",
+                str(QUEUE/"model.dsl"), str(QUEUE/"obs.toml")]
+        proc = run_xiryu("test", "source", "--suggest-tests", *args)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        doc = json.loads(proc.stdout)
+        item, = doc["test_candidates"]["items"]
+        self.assertEqual(item["status"], "REJECTED_ONLY")
+        case, = doc["test_candidates"]["plan"]["cases"]
+        self.assertEqual(item["case_id"], case["id"])
+        self.assertEqual(case["steps"], doc["probe"]["plan"]["cases"][0]["steps"])
+
+    def test_probe_limit_changes_only_optional_path_search(self):
+        model = self.root / "many.dsl"
+        model.write_text((QUEUE/"model.dsl").read_text().replace("invariant true", "".join(
+            f"action extra{i}: saved => next.saved\n" for i in range(16)) + "invariant true"))
+        source = QUEUE / "queue.py"
+        flags = ["--operation", "Queue.enqueue=submit", "--driver", str(source)]
+        result = self.compare(source, *flags, model=model)
+        self.assertIsNone(result["plan"])
+        self.assertIn("at most 16", result["plan_note"])
+        proc = run_xiryu("test", "source", "--suggest-tests", "--api-coverage", "--domain", "protocol",
+                         "--source", str(source), "--probe-python", sys.executable, "--structure",
+                         *flags, str(model), str(QUEUE/"obs.toml"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("at most 16", proc.stderr)
+        self.assertFalse(proc.stdout)
+
+    def test_all_observed_keeps_success(self):
+        driver = self.root / "driver.py"
+        driver.write_text("""def submit(): pass
+def reset(): pass
+def snapshot(): return {"saved": False}
+def step(action):
+    submit()
+    return "applied", None
+""")
+        model = self.root / "loop.dsl"
+        model.write_text((QUEUE/"model.dsl").read_text().replace(
+            "not saved => next.saved", "true => not next.saved"))
+        args = ["--api-coverage", "--domain", "protocol", "--source", str(driver),
+                "--driver", str(driver), "--probe-python", sys.executable, "--structure",
+                str(model), str(QUEUE/"obs.toml")]
+        before = run_xiryu("test", "source", *args)
+        after = run_xiryu("test", "source", "--suggest-tests", *args)
+        self.assertEqual((before.returncode, after.returncode), (0, 0), after.stderr)
+        doc = json.loads(after.stdout)
+        self.assertEqual(doc.pop("test_candidates"), {"items": [], "plan": None, "plan_note": None})
+        self.assertEqual(doc, json.loads(before.stdout))
