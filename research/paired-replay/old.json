@@ -1,0 +1,9 @@
+{
+  "components": {
+    "seed": {"domain": "state_machine", "spec": "seed.dsl"},
+    "edit": {"domain": "state_machine", "spec": "edit.dsl"}
+  },
+  "guards": {"edit.apply": {"seed.state": "unavailable"}},
+  "require": ["seed.fill"],
+  "forbid": {}
+}
