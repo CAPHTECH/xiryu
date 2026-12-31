@@ -181,7 +181,18 @@ impl Product {
                 for (i, group) in sequence.groups.iter().enumerate() {
                     let a = self.actions.iter().position(|(_, ops)| ops == group)
                         .ok_or_else(|| ConfErr::msg("unknown witness operation group"))?;
-                    if let Some((_, next, _)) = advance(&state, a, 0, i)? {
+                    let successor = advance(&state, a, 0, i).map_err(|err| {
+                        if sequences.len() == 1 {
+                            return err;
+                        }
+                        let at = |msg| format!("{} step {}: {msg}", sequence.id, i + 1);
+                        match err {
+                            ConfErr::Limit(kind, msg) => ConfErr::Limit(kind, at(msg)),
+                            ConfErr::Msg(msg) => ConfErr::msg(at(msg)),
+                            other => other,
+                        }
+                    })?;
+                    if let Some((_, next, _)) = successor {
                         state = next;
                     }
                     path.push(a);
