@@ -8,6 +8,10 @@
 pub mod adequacy;
 pub mod bindings;
 mod child;
+#[cfg(test)]
+mod continuation_conformance;
+mod continuation_impl;
+mod continuation_spec;
 pub mod contracts;
 mod drive;
 pub mod evidence;
