@@ -1,5 +1,6 @@
 use super::observation_spec::*;
 use super::*;
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -13,26 +14,37 @@ struct Graph<'a> {
     starts: Vec<(Frame, State<'a>)>,
     visible: BTreeMap<State<'a>, Vec<(Frame, State<'a>)>>,
     silent: BTreeMap<State<'a>, Vec<State<'a>>>,
+    enabled: BTreeMap<Vec<String>, States<'a>>,
 }
 
 impl<'a> Graph<'a> {
-    fn project(report: &'a Report, owners: &BTreeSet<String>) -> Self {
+    fn project(report: &'a Report, owners: &BTreeSet<String>, groups: &[Vec<String>]) -> Self {
         let selected = |name: &str| {
             name.split_once('.')
                 .is_some_and(|(owner, _)| owners.contains(owner))
         };
+        let project_actions = |group: &[String]| {
+            group
+                .iter()
+                .filter(|s| selected(s))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         let mut graph = Self::default();
+        // Groups partition qualified actions, so each nonempty projection
+        // identifies one whole group, including its hidden partners.
+        for group in groups {
+            let actions = project_actions(group);
+            if !actions.is_empty() {
+                graph.enabled.entry(actions).or_default();
+            }
+        }
         for path in &report.prefixes {
             // graph_report records each start and each edge as a prefix endpoint.
             let Some((step, prefix)) = path.split_last() else {
                 continue;
             };
-            let actions: Vec<_> = step
-                .actions
-                .iter()
-                .filter(|s| selected(s))
-                .cloned()
-                .collect();
+            let actions = project_actions(&step.actions);
             let edges = match prefix.last() {
                 None => &mut graph.starts,
                 Some(from) if actions.is_empty() => {
@@ -43,7 +55,12 @@ impl<'a> Graph<'a> {
                         .push(&step.state);
                     continue;
                 }
-                Some(from) => graph.visible.entry(&from.state).or_default(),
+                Some(from) => {
+                    if let Some(enabled) = graph.enabled.get_mut(&actions) {
+                        enabled.insert(&from.state);
+                    }
+                    graph.visible.entry(&from.state).or_default()
+                }
             };
             let state = step
                 .observations
@@ -77,29 +94,39 @@ impl<'a> Graph<'a> {
         states
     }
 
-    fn moves(&self, from: Option<&States<'a>>) -> BTreeMap<&Frame, States<'a>> {
+    fn moves(&self, from: Option<(&States<'a>, &Frame)>) -> BTreeMap<Cow<'_, Frame>, States<'a>> {
         let mut moves = BTreeMap::new();
         let edges = from
+            .map(|(states, _)| states)
             .into_iter()
             .flatten()
             .filter_map(|s| self.visible.get(s));
         let starts = from.is_none().then_some(&self.starts);
         for (frame, to) in edges.chain(starts).flatten() {
-            moves.entry(frame).or_insert_with(States::new).insert(*to);
+            moves
+                .entry(Cow::Borrowed(frame))
+                .or_insert_with(States::new)
+                .insert(*to);
+        }
+        if let Some((states, previous)) = from {
+            // Silent steps preserve the previous frame's public state.
+            // Refusal retains only disabled sources, before the next closure.
+            for (actions, enabled) in &self.enabled {
+                let refused: States = states.difference(enabled).copied().collect();
+                if !refused.is_empty() {
+                    moves.insert(
+                        Cow::Owned(Frame {
+                            actions: actions.clone(),
+                            state: previous.state.clone(),
+                            refused: true,
+                        }),
+                        refused,
+                    );
+                }
+            }
         }
         moves
     }
-}
-
-pub(crate) fn compare_attempts(
-    _old: &Report,
-    _model: &Report,
-    _owners: &BTreeSet<String>,
-    _max_pairs: usize,
-    _old_groups: &[Vec<String>],
-    _model_groups: &[Vec<String>],
-) -> Observation {
-    todo!("ASSUMPTION_NEEDED: #510 Q5-Q6")
 }
 
 pub(crate) fn compare_observed(
@@ -108,35 +135,55 @@ pub(crate) fn compare_observed(
     owners: &BTreeSet<String>,
     max_pairs: usize,
 ) -> Observation {
+    // With no groups to test for refusal, only applied edges are observed.
+    compare_attempts(old, model, owners, max_pairs, &[], &[])
+}
+
+pub(crate) fn compare_attempts(
+    old: &Report,
+    model: &Report,
+    owners: &BTreeSet<String>,
+    max_pairs: usize,
+    old_groups: &[Vec<String>],
+    model_groups: &[Vec<String>],
+) -> Observation {
     if [old, model]
         .iter()
         .any(|r| !matches!(r.status, Status::Complete | Status::Blocked(_)))
     {
         return Observation::ProductLimit;
     }
-    let old = Graph::project(old, owners);
-    let model = Graph::project(model, owners);
+    let old = Graph::project(old, owners, old_groups);
+    let model = Graph::project(model, owners, model_groups);
 
     // None emits initial frames only. Each real pair shares storage with seen
     // and records a single predecessor for shortest witness reconstruction.
     let mut seen = BTreeSet::new();
-    let mut parents: Vec<(Option<usize>, &Frame)> = Vec::new();
+    let mut parents: Vec<(Option<usize>, Cow<'_, Frame>)> = Vec::new();
     let mut queue: VecDeque<Option<(usize, Pair)>> = VecDeque::from([None]);
     while let Some(node) = queue.pop_front() {
-        let left = old.moves(node.as_ref().map(|(_, pair)| &pair.0));
-        let right = model.moves(node.as_ref().map(|(_, pair)| &pair.1));
-        let parent = node.map(|(i, _)| i);
+        let (parent, left, right) = match node {
+            None => (None, old.moves(None), model.moves(None)),
+            Some((i, pair)) => {
+                let previous = parents[i].1.as_ref();
+                (
+                    Some(i),
+                    old.moves(Some((&pair.0, previous))),
+                    model.moves(Some((&pair.1, previous))),
+                )
+            }
+        };
 
         // A missing frame already distinguishes the histories. No pair with
         // an empty component needs to be admitted, even at the budget limit.
         for (a, b, side) in [(&left, &right, OnlyIn::Old), (&right, &left, OnlyIn::Model)] {
-            if let Some(&last) = a.keys().find(|frame| !b.contains_key(*frame)) {
-                let mut witness = vec![last.clone()];
+            if let Some(last) = a.keys().find(|frame| !b.contains_key(*frame)) {
+                let mut witness = vec![last.as_ref().clone()];
                 let mut cursor = parent;
                 while let Some(i) = cursor {
-                    let (prev, frame) = parents[i];
-                    witness.push(frame.clone());
-                    cursor = prev;
+                    let (prev, frame) = &parents[i];
+                    witness.push(frame.as_ref().clone());
+                    cursor = *prev;
                 }
                 witness.reverse();
                 return Observation::Different(side, witness);

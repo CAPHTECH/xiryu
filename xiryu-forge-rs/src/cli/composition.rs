@@ -10,8 +10,8 @@ use crate::compose::observation_spec::{Frame, Observation, OnlyIn};
 use crate::compose::refinement_spec::Refinement;
 use crate::compose::suggestion_spec::Suggestion;
 use crate::compose::{
-    cached_refine, compare_observed, recheck, refine, suggest_observations, Limits, Product,
-    Report, Status, Trace, Value,
+    cached_refine, compare_attempts, compare_observed, recheck, refine, suggest_observations,
+    Limits, Product, Report, Status, Trace, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -478,7 +478,13 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
-fn witness_json(side: OnlyIn, frames: &[Frame], old: &Columns, model: &Columns) -> (Json, Json) {
+fn witness_json(
+    side: OnlyIn,
+    frames: &[Frame],
+    old: &Columns,
+    model: &Columns,
+    refusals: bool,
+) -> (Json, Json) {
     let (name, columns) = match side {
         OnlyIn::Old => ("old", old),
         OnlyIn::Model => ("model", model),
@@ -486,10 +492,21 @@ fn witness_json(side: OnlyIn, frames: &[Frame], old: &Columns, model: &Columns) 
     let path = frames
         .iter()
         .map(|frame| {
-            obj([
-                ("actions", strings(&frame.actions)),
-                ("state", state_json(&frame.state, columns)),
-            ])
+            let mut fields = vec![
+                ("actions".into(), strings(&frame.actions)),
+                ("state".into(), state_json(&frame.state, columns)),
+            ];
+            if refusals {
+                let outcome = if frame.actions.is_empty() {
+                    "initial"
+                } else if frame.refused {
+                    "refused"
+                } else {
+                    "applied"
+                };
+                fields.push(("outcome".into(), Json::Str(outcome.into())));
+            }
+            Json::Object(fields)
         })
         .collect();
     (Json::Str(name.into()), Json::Array(path))
@@ -500,12 +517,13 @@ fn observation_json(
     observation: Observation,
     old: &Columns,
     model: &Columns,
+    refusals: bool,
 ) -> Json {
     let cutoff = |s: &str| ("INCOMPLETE", Json::Null, Json::Null, Json::Str(s.into()));
     let (result, only_in, witness, reason) = match observation {
         Observation::Equivalent => ("EQUIVALENT", Json::Null, Json::Null, Json::Null),
         Observation::Different(side, frames) => {
-            let (name, path) = witness_json(side, &frames, old, model);
+            let (name, path) = witness_json(side, &frames, old, model, refusals);
             ("DIFFERENT", name, path, Json::Null)
         }
         Observation::ProductLimit => cutoff("ProductLimit"),
@@ -520,14 +538,14 @@ fn observation_json(
     ])
 }
 
-fn suggestion_json(suggestion: Suggestion, old: &Columns, model: &Columns) -> Json {
+fn suggestion_json(suggestion: Suggestion, old: &Columns, model: &Columns, refusals: bool) -> Json {
     let mut added = Json::Array(vec![]);
     let (mut only_in, mut witness) = (Json::Null, Json::Null);
     let cutoff = |s: &str| ("INCOMPLETE", Json::Str(s.into()));
     let (result, reason) = match suggestion {
         Suggestion::Found(names, side, frames) => {
             added = strings(&names);
-            (only_in, witness) = witness_json(side, &frames, old, model);
+            (only_in, witness) = witness_json(side, &frames, old, model, refusals);
             ("FOUND", Json::Null)
         }
         Suggestion::AlreadyDifferent => ("ALREADY_DIFFERENT", Json::Null),
@@ -752,15 +770,29 @@ enum Mode {
     RefineCached,
 }
 
+#[derive(Default)]
+struct ObservationOptions {
+    owners: BTreeSet<String>,
+    suggest: bool,
+    refusals: bool,
+}
+
 fn evaluate(
     files: &[&str],
     limits: Limits,
     json: bool,
     graph: bool,
     mode: Mode,
-    owners: &BTreeSet<String>,
-    suggest: bool,
+    options: ObservationOptions,
 ) -> Result<(u8, String), String> {
+    let ObservationOptions {
+        ref owners,
+        suggest,
+        refusals,
+    } = options;
+    if refusals && owners.is_empty() {
+        return Err("--refusals requires --observe OWNER".into());
+    }
     if suggest && owners.is_empty() {
         return Err("--suggest-observations requires --observe OWNER".into());
     }
@@ -859,7 +891,8 @@ fn evaluate(
                 external,
             };
             let delta = compare(&old.model, &old.external, None, &new)?;
-            // Identical reachable graphs agree under every projection.
+            // recheck verifies the declared groups as well as the reachable
+            // edges, so every projection also has the same refusals.
             suggestion = suggest.then_some(Suggestion::None);
             let observed = (!owners.is_empty()).then_some((Observation::Equivalent, old.columns));
             (new, delta, observed)
@@ -870,9 +903,25 @@ fn evaluate(
             } else {
                 Json::Null
             };
+            let groups = if refusals {
+                Some((old.model.operation_groups()?, new.model.operation_groups()?))
+            } else {
+                None
+            };
             let observed = (!owners.is_empty()).then(|| {
                 let project = |selected: &BTreeSet<String>| {
-                    compare_observed(&old.report, &new.report, selected, limits.tuples)
+                    if let Some((before, after)) = &groups {
+                        compare_attempts(
+                            &old.report,
+                            &new.report,
+                            selected,
+                            limits.tuples,
+                            before,
+                            after,
+                        )
+                    } else {
+                        compare_observed(&old.report, &new.report, selected, limits.tuples)
+                    }
                 };
                 let outcome = project(owners);
                 if suggest {
@@ -936,8 +985,8 @@ fn evaluate(
         _ => (full_result, full_code),
     };
     let observation = observation.map(|(outcome, columns)| {
-        let observed = observation_json(owners, outcome, &columns, &new.columns);
-        let suggested = suggestion.map(|s| suggestion_json(s, &columns, &new.columns));
+        let observed = observation_json(owners, outcome, &columns, &new.columns, refusals);
+        let suggested = suggestion.map(|s| suggestion_json(s, &columns, &new.columns, refusals));
         (observed, suggested)
     });
     let mut current = new.summary()?;
@@ -948,7 +997,9 @@ fn evaluate(
     }
     let mut lines = vec![];
     if json {
-        let schema = if suggest {
+        let schema = if refusals {
+            "xiryu-compose-refusals/v1"
+        } else if suggest {
             "xiryu-compose-suggestion/v1"
         } else if observation.is_some() {
             "xiryu-compose-observation/v1"
@@ -985,7 +1036,11 @@ fn evaluate(
             if let Some(value) = suggested {
                 lines.push(format!("Suggestion: {}", value.to_json_string()));
             }
-            "explicit product exploration and finite observed histories"
+            if refusals {
+                "explicit product exploration and finite observed histories including refusals"
+            } else {
+                "explicit product exploration and finite observed histories"
+            }
         } else {
             "explicit product exploration"
         };
@@ -1005,8 +1060,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     let mut mode = Mode::Full;
     let mut conflict = None;
     let mut reuse = false;
-    let mut owners = BTreeSet::new();
-    let mut suggest = false;
+    let mut options = ObservationOptions::default();
     let mut files = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -1015,9 +1069,12 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
             "--graph" if inline.is_none() => graph = true,
             "--json" if inline.is_none() => json = true,
             "--incremental" if inline.is_none() => reuse = true,
-            "--suggest-observations" if inline.is_none() => suggest = true,
+            "--suggest-observations" if inline.is_none() => options.suggest = true,
+            "--refusals" if inline.is_none() => options.refusals = true,
             "--observe" => {
-                owners.insert(take_opt_val(args, &mut i, inline, flag)?.to_owned());
+                options
+                    .owners
+                    .insert(take_opt_val(args, &mut i, inline, flag)?.to_owned());
             }
             "--strategy" => {
                 let strategy = take_opt_val(args, &mut i, inline, flag)?;
@@ -1066,7 +1123,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         }
         mode = Mode::Incremental;
     }
-    evaluate(&files, limits, json, graph, mode, &owners, suggest).map_err(CliErr::msg)
+    evaluate(&files, limits, json, graph, mode, options).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {

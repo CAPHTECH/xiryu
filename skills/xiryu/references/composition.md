@@ -607,8 +607,8 @@ Read `xiryu-compose-observation/v1` in two parts.
   Each later frame gives the selected actions of one atomic group and the
   resulting public state of all selected components. Visible self-loops count.
   The other members of a synchronized group are omitted. Steps involving
-  only hidden components are silent. This view compares possible executions
-  and excludes refusals, timing, fairness, infinite behavior and implementation
+  only hidden components are silent. The default view excludes refusals.
+  Both views exclude timing, fairness, infinite behavior and implementation
   conformance.
 
 The checker keeps all possible internal states after each observed prefix,
@@ -619,6 +619,54 @@ a pair cutoff gives `reason: PairLimit`. In either case the observation and
 overall verdict are INCOMPLETE (3). Inapplicable reason, side and witness
 fields are null. DIFFERENT gives CHANGED (1). EQUIVALENT keeps the ordinary
 verdict and exit code, so equality alone does not establish safety.
+
+## Compare attempts including refusals
+
+Use `--refusals` with `--observe OWNER OLD MODEL` when a caller can see
+whether an operation was accepted. With a release build and CaDiCaL, try
+the editorial comparison from the repository root.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-change
+old="$d/original.json"
+new="$d/reopened.json"
+"$x" compose --json --observe draft "$old" "$new"                      # EQUIVALENT, CHANGED (1)
+"$x" compose --json --observe draft --refusals "$old" "$new"           # DIFFERENT, CHANGED (1)
+"$x" compose --json --observe draft --refusals --suggest-observations "$old" "$new"  # ALREADY_DIFFERENT (1)
+"$x" compose --json --observe draft --refusals "$old" "$old"           # EQUIVALENT, MATCH (0)
+"$x" compose --json --observe draft --refusals --max-tuples 1 "$old" "$new"  # INCOMPLETE (3)
+```
+
+In the old model, publication can happen out of sight after approval.
+Reopening can then be refused. The new model always allows reopening
+from the approved state. Both models still admit the same sequences of
+applied draft operations. With refusals, `observation.only_in` is `old`
+and the shortest witness has three frames.
+
+| Actions | Outcome | Draft state |
+|---|---|---|
+| (none) | initial | editing |
+| draft.approve | applied | approved |
+| draft.reopen | refused | approved |
+
+Read `xiryu-compose-refusals/v1` like the visible history report. Each
+witness frame also has an `outcome`. If requested, `suggestion` uses the
+same attempt semantics for every candidate and witness. A difference
+gives CHANGED (1), equality keeps the ordinary verdict and a cutoff gives
+INCOMPLETE (3). The full summaries, `full_result` and `delta` still describe
+the underlying products. Omitting `--observe` is an error (2).
+
+Each version admits attempts of its own declared operation groups,
+including groups that can never run. An undeclared group supplies no
+attempt. A synchronized group is tried as a unit, even if some members
+are hidden. At a concrete state, an attempt is refused exactly when the
+group has no successor. Refusal leaves that state unchanged and cannot
+satisfy a required operation. A successful self-loop counts as applied.
+After a refusal, only states consistent with it remain possible, and hidden
+steps may run again. Hidden steps can make both outcomes possible after
+the same visible history. Use this mode only if the caller can observe
+the outcome. The model assumes a refusal has no side effects.
 
 ## Find missing observations
 
