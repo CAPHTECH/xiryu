@@ -620,6 +620,53 @@ overall verdict are INCOMPLETE (3). Inapplicable reason, side and witness
 fields are null. DIFFERENT gives CHANGED (1). EQUIVALENT keeps the ordinary
 verdict and exit code, so equality alone does not establish safety.
 
+## Find missing observations
+
+When a change is invisible to your current observers, add
+`--suggest-observations` to a two-model `--observe` comparison. This asks
+which additional components would let you see **a** difference in finite
+histories. The original observers stay selected. Use the release build and
+CaDiCaL from the previous example.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-change
+old="$d/original.json"
+new="$d/reopened.json"
+"$x" compose --json --observe site --suggest-observations "$old" "$new"                  # FOUND, CHANGED (1)
+"$x" compose --json --observe site --observe draft --suggest-observations "$old" "$new"  # ALREADY_DIFFERENT, CHANGED (1)
+"$x" compose --json --observe site --suggest-observations "$old" "$old"                  # NONE, MATCH (0)
+"$x" compose --json --observe site --suggest-observations --max-tuples 1 "$old" "$new"   # INCOMPLETE (3)
+```
+
+In the first report, `observation.result` stays EQUIVALENT and `full_result`
+stays CHANGED. The suggestion adds `draft`. The witness shows the new
+model approving, publishing and reopening the draft while the page stays
+online. Repeat the comparison with both observers to check that history.
+
+Read `suggestion.result` in `xiryu-compose-suggestion/v1` alongside the
+original observation, both safety summaries and `delta`.
+
+- FOUND gives one smallest set of extra component names in `added`.
+  Ties use lexicographic order of the sorted names. For this joint view,
+  `only_in` and `witness` give the side and one shortest distinguishing
+  history as above. The overall verdict is CHANGED (1).
+- ALREADY_DIFFERENT means the original `observation` already has a witness.
+  NONE means no extension using components common to both versions can
+  expose a difference. A rule can still have changed. Both results retain
+  the original comparison verdict and exit code.
+- INCOMPLETE (3) means the search stopped. Check `reason` for ProductLimit,
+  PairLimit or CandidateLimit. The same `--max-tuples` value independently
+  bounds each product, the pairs in each observation comparison and the
+  number of extra sets tried. The original view costs no candidate slot.
+  An unfinished earlier candidate prevents a minimum claim.
+
+Only FOUND supplies extra names and a new witness. Other results use an
+empty `added` list and null `only_in` and `witness`. Only INCOMPLETE has a
+non-null `reason`. Candidate count can grow exponentially. The minimum is
+by component count. Instrumentation cost, individual fields, coverage of
+every change and the behavior of a running implementation remain unchecked.
+
 ## Check exploration limits
 
 Before raising limits on a product of many components, check which combinations

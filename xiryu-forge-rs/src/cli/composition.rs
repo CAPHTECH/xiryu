@@ -6,10 +6,12 @@ use crate::compose::contracts::strategy_spec::{Reduction, Strategy};
 use crate::compose::contracts::{impact, incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
-use crate::compose::observation_spec::{Observation, OnlyIn};
+use crate::compose::observation_spec::{Frame, Observation, OnlyIn};
 use crate::compose::refinement_spec::Refinement;
+use crate::compose::suggestion_spec::Suggestion;
 use crate::compose::{
-    cached_refine, compare_observed, recheck, refine, Limits, Product, Report, Status, Trace, Value,
+    cached_refine, compare_observed, recheck, refine, suggest_observations, Limits, Product,
+    Report, Status, Trace, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -476,6 +478,23 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
+fn witness_json(side: OnlyIn, frames: &[Frame], old: &Columns, model: &Columns) -> (Json, Json) {
+    let (name, columns) = match side {
+        OnlyIn::Old => ("old", old),
+        OnlyIn::Model => ("model", model),
+    };
+    let path = frames
+        .iter()
+        .map(|frame| {
+            obj([
+                ("actions", strings(&frame.actions)),
+                ("state", state_json(&frame.state, columns)),
+            ])
+        })
+        .collect();
+    (Json::Str(name.into()), Json::Array(path))
+}
+
 fn observation_json(
     owners: &BTreeSet<String>,
     observation: Observation,
@@ -486,25 +505,8 @@ fn observation_json(
     let (result, only_in, witness, reason) = match observation {
         Observation::Equivalent => ("EQUIVALENT", Json::Null, Json::Null, Json::Null),
         Observation::Different(side, frames) => {
-            let (name, columns) = match side {
-                OnlyIn::Old => ("old", old),
-                OnlyIn::Model => ("model", model),
-            };
-            let path = frames
-                .iter()
-                .map(|frame| {
-                    obj([
-                        ("actions", strings(&frame.actions)),
-                        ("state", state_json(&frame.state, columns)),
-                    ])
-                })
-                .collect();
-            (
-                "DIFFERENT",
-                Json::Str(name.into()),
-                Json::Array(path),
-                Json::Null,
-            )
+            let (name, path) = witness_json(side, &frames, old, model);
+            ("DIFFERENT", name, path, Json::Null)
         }
         Observation::ProductLimit => cutoff("ProductLimit"),
         Observation::PairLimit => cutoff("PairLimit"),
@@ -512,6 +514,31 @@ fn observation_json(
     obj([
         ("owners", strings(owners)),
         ("result", Json::Str(result.into())),
+        ("only_in", only_in),
+        ("witness", witness),
+        ("reason", reason),
+    ])
+}
+
+fn suggestion_json(suggestion: Suggestion, old: &Columns, model: &Columns) -> Json {
+    let mut added = Json::Array(vec![]);
+    let (mut only_in, mut witness) = (Json::Null, Json::Null);
+    let cutoff = |s: &str| ("INCOMPLETE", Json::Str(s.into()));
+    let (result, reason) = match suggestion {
+        Suggestion::Found(names, side, frames) => {
+            added = strings(&names);
+            (only_in, witness) = witness_json(side, &frames, old, model);
+            ("FOUND", Json::Null)
+        }
+        Suggestion::AlreadyDifferent => ("ALREADY_DIFFERENT", Json::Null),
+        Suggestion::None => ("NONE", Json::Null),
+        Suggestion::ProductLimit => cutoff("ProductLimit"),
+        Suggestion::PairLimit => cutoff("PairLimit"),
+        Suggestion::CandidateLimit => cutoff("CandidateLimit"),
+    };
+    obj([
+        ("result", Json::Str(result.into())),
+        ("added", added),
         ("only_in", only_in),
         ("witness", witness),
         ("reason", reason),
@@ -732,7 +759,11 @@ fn evaluate(
     graph: bool,
     mode: Mode,
     owners: &BTreeSet<String>,
+    suggest: bool,
 ) -> Result<(u8, String), String> {
+    if suggest && owners.is_empty() {
+        return Err("--suggest-observations requires --observe OWNER".into());
+    }
     if !owners.is_empty() && files.len() != 2 {
         return Err("--observe requires OLD MODEL".into());
     }
@@ -817,6 +848,7 @@ fn evaluate(
         .map(Side::summary)
         .transpose()?
         .unwrap_or(Json::Null);
+    let mut suggestion = None;
     let (new, delta, observation) = if let Some(mut old) = old {
         if recheck(&old.model, &after.0, &mut old.report).map_err(error)? {
             let (model, columns, external) = after;
@@ -827,6 +859,8 @@ fn evaluate(
                 external,
             };
             let delta = compare(&old.model, &old.external, None, &new)?;
+            // Identical reachable graphs agree under every projection.
+            suggestion = suggest.then_some(Suggestion::None);
             let observed = (!owners.is_empty()).then_some((Observation::Equivalent, old.columns));
             (new, delta, observed)
         } else {
@@ -837,7 +871,26 @@ fn evaluate(
                 Json::Null
             };
             let observed = (!owners.is_empty()).then(|| {
-                let outcome = compare_observed(&old.report, &new.report, owners, limits.tuples);
+                let project = |selected: &BTreeSet<String>| {
+                    compare_observed(&old.report, &new.report, selected, limits.tuples)
+                };
+                let outcome = project(owners);
+                if suggest {
+                    let common = old
+                        .model
+                        .domains
+                        .iter()
+                        .filter(|d| new.model.domains.iter().any(|n| n.name == d.name))
+                        .map(|d| d.name.clone())
+                        .collect();
+                    suggestion = Some(suggest_observations(
+                        &outcome,
+                        owners,
+                        &common,
+                        limits.tuples,
+                        project,
+                    ));
+                }
                 (outcome, old.columns)
             });
             (new, delta, observed)
@@ -871,13 +924,22 @@ fn evaluate(
     } else {
         ("SAFE", 0)
     };
-    let (result, code) = match &observation {
-        Some((Observation::ProductLimit | Observation::PairLimit, _)) => ("INCOMPLETE", 3),
-        Some((Observation::Different(..), _)) => ("CHANGED", 1),
+    let (result, code) = match (&observation, &suggestion) {
+        (Some((Observation::ProductLimit | Observation::PairLimit, _)), _)
+        | (
+            _,
+            Some(Suggestion::ProductLimit | Suggestion::PairLimit | Suggestion::CandidateLimit),
+        ) => ("INCOMPLETE", 3),
+        (Some((Observation::Different(..), _)), _) | (_, Some(Suggestion::Found(..))) => {
+            ("CHANGED", 1)
+        }
         _ => (full_result, full_code),
     };
-    let observation = observation
-        .map(|(outcome, columns)| observation_json(owners, outcome, &columns, &new.columns));
+    let observation = observation.map(|(outcome, columns)| {
+        let observed = observation_json(owners, outcome, &columns, &new.columns);
+        let suggested = suggestion.map(|s| suggestion_json(s, &columns, &new.columns));
+        (observed, suggested)
+    });
     let mut current = new.summary()?;
     if graph && new.report.safe() {
         if let Json::Object(fields) = &mut current {
@@ -886,7 +948,9 @@ fn evaluate(
     }
     let mut lines = vec![];
     if json {
-        let schema = if observation.is_some() {
+        let schema = if suggest {
+            "xiryu-compose-suggestion/v1"
+        } else if observation.is_some() {
             "xiryu-compose-observation/v1"
         } else {
             "xiryu-compose/v1"
@@ -899,9 +963,12 @@ fn evaluate(
             ("model", current),
             ("delta", delta),
         ]);
-        if let (Some(observed), Json::Object(fields)) = (observation, &mut doc) {
+        if let (Some((observed, suggested)), Json::Object(fields)) = (observation, &mut doc) {
             fields.push(("full_result".into(), Json::Str(full_result.into())));
             fields.push(("observation".into(), observed));
+            if let Some(value) = suggested {
+                fields.push(("suggestion".into(), value));
+            }
         }
         lines.push(doc.to_json_string());
     } else {
@@ -912,9 +979,12 @@ fn evaluate(
         if delta != Json::Null {
             lines.push(format!("Delta: {}", delta.to_json_string()));
         }
-        let scope = if let Some(observed) = observation {
+        let scope = if let Some((observed, suggested)) = observation {
             lines.push(format!("Full result: {full_result}"));
             lines.push(format!("Observation: {}", observed.to_json_string()));
+            if let Some(value) = suggested {
+                lines.push(format!("Suggestion: {}", value.to_json_string()));
+            }
             "explicit product exploration and finite observed histories"
         } else {
             "explicit product exploration"
@@ -936,6 +1006,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     let mut conflict = None;
     let mut reuse = false;
     let mut owners = BTreeSet::new();
+    let mut suggest = false;
     let mut files = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -944,6 +1015,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
             "--graph" if inline.is_none() => graph = true,
             "--json" if inline.is_none() => json = true,
             "--incremental" if inline.is_none() => reuse = true,
+            "--suggest-observations" if inline.is_none() => suggest = true,
             "--observe" => {
                 owners.insert(take_opt_val(args, &mut i, inline, flag)?.to_owned());
             }
@@ -994,7 +1066,7 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
         }
         mode = Mode::Incremental;
     }
-    evaluate(&files, limits, json, graph, mode, &owners).map_err(CliErr::msg)
+    evaluate(&files, limits, json, graph, mode, &owners, suggest).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {
