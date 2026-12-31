@@ -348,10 +348,10 @@ pub(super) fn run_with_registry(
             let saved = session.save(&report, &spec, &obs_path)?;
             (saved.json, saved.lines)
         }
-        _ => (report.json(&model, &cx), vec![]),
+        _ => (report.json_with_policy(&model, &cx, a.continue_on_violation), vec![]),
     };
     let _ = schema;
-    let mut text = report.text(&model, &cx, &lines);
+    let mut text = report.text_with_policy(&model, &cx, &lines, a.continue_on_violation);
     if let Some(ref dname) = tier2_domain {
         text.push_str(&format!(
             "[xiryu] Assurance: {}\n",

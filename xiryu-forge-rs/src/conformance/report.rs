@@ -30,7 +30,6 @@ pub struct Context<'a> {
 
 pub struct Report {
     pub status: &'static str,
-    pub continue_on_violation: bool,
     pub argv: Vec<String>,
     pub settings: Settings,
     pub env: Vec<usize>,
@@ -221,7 +220,7 @@ impl Report {
             ("COVERAGE_INSUFFICIENT", _) => "the driven episodes conform, but some drivable action was never applied \
                  (--require-action-coverage); dynamic conformance, not a proof".into(),
             ("INVALID_TRACE", _) if self.results.iter().any(|r| r.status == "CONFORMANCE_VIOLATED") => {
-                format!("a driven state could not be projected ({reason}), earlier violations are recorded in plan.results")
+                format!("not a proof: a driven state could not be projected ({reason}), earlier violations are recorded in plan.results")
             }
             ("INVALID_TRACE", _) => {
                 format!("not a proof: a driven state could not be projected ({reason}), conformance not judged")
@@ -267,7 +266,7 @@ impl Report {
         obj(f)
     }
 
-    fn settings_json(&self, m: &Model) -> Json {
+    fn settings_json(&self, m: &Model, continue_on_violation: bool) -> Json {
         let s = &self.settings;
         let mut f = vec![
             ("episodes", int(s.episodes)),
@@ -284,7 +283,7 @@ impl Report {
         if self.plan.is_some() {
             f.push(("check_properties", Json::Bool(s.check_properties)));
         }
-        if self.continue_on_violation {
+        if continue_on_violation {
             f.push(("continue_on_violation", Json::Bool(true)));
         }
         match s.pbt {
@@ -299,6 +298,10 @@ impl Report {
     }
 
     pub fn json(&self, m: &Model, cx: &Context<'_>) -> Json {
+        self.json_with_policy(m, cx, false)
+    }
+
+    pub(crate) fn json_with_policy(&self, m: &Model, cx: &Context<'_>, continue_on_violation: bool) -> Json {
         let acts = |xs: &[usize]| strings(xs.iter().map(|&a| m.names.actions[a].clone()));
         let per_action = |f: &dyn Fn(usize) -> Json| {
             Json::Object((0..m.len()).map(|a| (m.names.actions[a].clone(), f(a))).collect())
@@ -310,7 +313,7 @@ impl Report {
             ("assurance", text("dynamic conformance of the driven runs only; not a proof")),
             ("command", if self.plan.is_some() { strings(["<external target>"]) } else { strings(self.argv.iter().cloned()) }),
             ("protocol", text("xiryu-stdio/v1")),
-            ("settings", self.settings_json(m)),
+            ("settings", self.settings_json(m, continue_on_violation)),
             ("roles", per_action(&|a| text(m.roles[a].clone()))),
         ];
         if let Some(d) = cx.domain {
@@ -376,7 +379,7 @@ impl Report {
             })),
             ("actions_never_applied", acts(&self.unapplied)),
             ("parallel_pairs", Json::Array(pairs.collect())),
-            ("counted_over", text(if self.continue_on_violation {
+            ("counted_over", text(if continue_on_violation {
                 "every driven step across executed cases"
             } else {
                 "every driven step until the first violation"
@@ -406,6 +409,10 @@ impl Report {
 
     /// `extra`: lines about saved PBT artifacts.
     pub fn text(&self, m: &Model, cx: &Context<'_>, extra: &[String]) -> String {
+        self.text_with_policy(m, cx, extra, false)
+    }
+
+    pub(crate) fn text_with_policy(&self, m: &Model, cx: &Context<'_>, extra: &[String], continue_on_violation: bool) -> String {
         let act = |a: usize| m.names.actions[a].as_str();
         let list = |xs: &[usize]| if xs.is_empty() { "-".into() } else { xs.iter().map(|&a| act(a)).collect::<Vec<_>>().join(", ") };
         let each = |f: &dyn Fn(usize) -> String| (0..m.len()).map(f).collect::<Vec<_>>().join(", ");
@@ -421,7 +428,7 @@ impl Report {
         if let Some(p) = &self.plan {
             for (c, r) in p.cases.iter().zip(&self.results) {
                 let mut line = format!("Case {}: {}", printable(&c.id), r.status);
-                if self.continue_on_violation {
+                if continue_on_violation {
                     if let Some(reason) = r.reason {
                         line.push_str(&format!(" {reason}"));
                     }

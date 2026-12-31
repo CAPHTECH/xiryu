@@ -74,7 +74,7 @@ pub struct CaseResult {
     pub status: &'static str,
     pub reason: Option<&'static str>,
     /// Step and requested action for a local violation (step zero is reset).
-    pub failure: Option<(usize, Option<usize>)>,
+    pub(super) failure: Option<(usize, Option<usize>)>,
     pub planned: usize,
     pub rows: Vec<Row>,
 }

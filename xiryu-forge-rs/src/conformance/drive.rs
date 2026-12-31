@@ -626,7 +626,6 @@ pub(crate) fn drive_with_policy(
     });
     Ok(Report {
         status,
-        continue_on_violation,
         argv: input.argv.to_vec(),
         settings: set,
         env,
