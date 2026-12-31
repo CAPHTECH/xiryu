@@ -64,8 +64,14 @@ pub(in crate::cli) fn generate(
     // Keep the graph, comparison and protocol on the same in-memory inputs.
     let left = old.graph().map_err(ConfErr::msg)?;
     let right = model.graph().map_err(ConfErr::msg)?;
-    let before = Product::read(&left)?;
-    let after = Product::read(&right)?;
+    let on_side = |name: &'static str| {
+        move |err| match err {
+            ConfErr::Msg(msg) => ConfErr::msg(format!("{name}: {msg}")),
+            other => other,
+        }
+    };
+    let before = Product::read(&left).map_err(on_side("old"))?;
+    let after = Product::read(&right).map_err(on_side("model"))?;
     let (observed, extra) =
         composition::observe_pair(&old, &model, &owners, limits, refusals, suggest)
             .map_err(ConfErr::msg)?;
@@ -97,8 +103,8 @@ pub(in crate::cli) fn generate(
         Lift::Limit => return hold("LiftLimit"),
         Lift::Path(path) => path,
     };
-    let first = prepare(&before, &left, Some(&path))?;
-    let second = prepare(&after, &right, Some(&path))?;
+    let first = prepare(&before, &left, Some(&path)).map_err(on_side("old"))?;
+    let second = prepare(&after, &right, Some(&path)).map_err(on_side("model"))?;
     std::fs::create_dir(folder)
         .map_err(|e| ConfErr::msg(format!("cannot create {}: {e}", folder.display())))?;
     first.write(&folder.join("old"))?;
