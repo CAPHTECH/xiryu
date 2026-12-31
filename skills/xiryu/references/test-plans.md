@@ -41,6 +41,12 @@ search both directions for a shortest shared input, counting hidden steps.
 NoCommonDifference and CommonLimit both exit 3. Only the former exhausts
 the search for the chosen view.
 
+Use [`--cover-differences`](composition.md#cover-multiple-differences)
+for a suite. Both plans have the same ordered case IDs and input groups.
+Each strict probe starts from reset. Match each plan's results to
+`cases[].id` in the generation report. A single case can cover multiple
+differences. If replay stops at a violation, later cases are unchecked.
+
 ## Compare targets
 
 ```sh

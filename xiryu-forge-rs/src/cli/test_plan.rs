@@ -16,7 +16,7 @@ use crate::meta_common::printable;
 use crate::sha256::sha256_hex;
 
 const MODES: [(&str, Kinds, &[&str]); 7] = [
-    ("generate", Kinds { flags: &["--refusals", "--suggest-observations", "--shortest-common"], valued: &[
+    ("generate", Kinds { flags: &["--refusals", "--suggest-observations", "--shortest-common", "--cover-differences"], valued: &[
         "--domain", "--compose", "--against", "--observe", "--depth", "--max-tuples", "--out", "--req", "--boundaries",
     ] }, &[]),
     ("compare", Kinds { flags: &[], valued: &["--domain", "--retain"] }, &["original", "candidate", "spec", "obs"]),
@@ -172,7 +172,8 @@ fn actions(steps: &[Json], name: impl Fn(&Json) -> Option<&str>) -> Result<Json,
 }
 
 fn generate(l: &Line) -> Result<(u8, String), ConfErr> {
-    let observing = ["--observe", "--refusals", "--suggest-observations", "--shortest-common"].iter().any(|o| l.get(o).is_some());
+    let observing = ["--observe", "--refusals", "--suggest-observations", "--shortest-common", "--cover-differences"]
+        .iter().any(|o| l.get(o).is_some());
     if (observing || l.get("--against").is_some()) && (l.get("--compose").is_none() || l.get("--against").is_none()) {
         return ConfErr::fail("comparison needs --compose MODEL --against OLD --observe OWNER");
     }

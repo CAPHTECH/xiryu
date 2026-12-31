@@ -669,6 +669,69 @@ deeper in either direction. Both reasons return INCOMPLETE (3) and write
 no files. The same safety, protocol and replay limits apply as for
 [the default paired plan](#replay-one-difference).
 
+## Cover multiple differences
+
+Use `--cover-differences` when one change could mask another in a single
+probe. Here the new service accepts rush reservations and stops releasing
+stock. Run this from a checkout with a release build and CaDiCaL.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=$(mktemp -d)
+cat > "$d/old.xry" <<'XRY'
+mode bmc
+steps 3
+var reserved
+init not reserved
+action reserve: not reserved => next.reserved
+action rush: false => next.reserved
+action release: reserved => not next.reserved
+forbid false
+XRY
+sed -e 's/rush: false/rush: not reserved/' -e 's/release: reserved/release: false/' \
+  "$d/old.xry" > "$d/model.xry"
+for side in old model
+do
+  printf '{"components":{"v":"%s.xry"},"require":["v.reserve"]}\n' "$side" > "$d/$side.json"
+done
+"$x" test plan generate --compose "$d/model.json" --against "$d/old.json" \
+  --observe v --refusals --cover-differences --out "$d/pair"
+```
+
+Expect GENERATED (0), schema `xiryu-compose-suite/v1`, `difference_count`
+4 and two entries in `cases`. Each input distinguishes the versions in
+both directions because refusals are visible.
+
+| Shared input from reset | Old | Model |
+|---|---|---|
+| `v.rush` | refused | applied |
+| `v.reserve`, then `v.release` | applied, applied | applied, refused |
+
+The report links each case ID and full `actions` sequence to its
+`differences`. Each difference gives the admitting side (`only_in`) and
+its visible `witness`. The plans in `old/` and `model/` contain the same
+two strict probes, each bound to its own protocol. Replay each plan with
+its corresponding driver as in [Replay one difference](#replay-one-difference).
+Generation does not run either implementation.
+
+For the selected owners, the search follows shared inputs until the
+opposite model can no longer explain the visible history, including
+through its own hidden operations. Each such first difference is keyed
+by side, observed pre-state, whole final request group, outcome and
+observed post-state. Keep one shortest input per key, counting hidden
+steps. Identical inputs share a case. Different resets give one empty
+case covering both initial observations. This covers neither later
+changes behind an already distinguishing prefix nor every history or
+root cause. The number of cases need not be minimal.
+
+The suite includes the [shortest shared input](#find-the-shortest-shared-input)
+search rules. Adding `--shortest-common` is optional. With
+`--suggest-observations`, only the first successful view is covered.
+NoCommonDifference or a search cutoff such as CommonLimit gives
+INCOMPLETE (3) with no output directory, even if some cases were found.
+Exceeding the plan limits (10,000 cases or 1,000 requests per case) or
+the shared replay budget gives an error (2) before writing the plans.
+
 ## Review an intentional change
 
 When a new policy retires an old guarantee, compare both compositions even if each

@@ -278,3 +278,159 @@ serve(lambda: None, step, lambda: state)
         reset = self.generate(*paths, *common, "--observe=h")
         self.assertEqual(reset["actions"], [])
         self.assertEqual(len(reset["witness"]), 1)
+
+    def suite(self, old, model, *flags, code=0):
+        proc = run_xiryu(*PLAN, "--compose", str(model), "--against", str(old),
+                         "--out", str(self.out), "--cover-differences", *flags)
+        self.assertEqual(proc.returncode, code, proc)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["schema"], "xiryu-compose-suite/v1")
+        if code:
+            self.assertFalse(self.out.exists())
+            self.assertNotIn("cases", doc)
+            return doc
+        self.assertEqual(doc["result"], "GENERATED")
+        cases = doc["cases"]
+        self.assertTrue(cases)
+        self.assertEqual(doc["difference_count"], sum(len(c["differences"]) for c in cases))
+        ids = [c["id"] for c in cases]
+        self.assertEqual(len(ids), len(set(ids)))
+        for side in ["old", "model"]:
+            folder = self.out / side
+            probes = json.loads((folder / "plan.json").read_text())["cases"]
+            mapping = json.loads((folder / "mapping.json").read_text())["actions"]
+            self.assertEqual([p["id"] for p in probes], ids)
+            for probe, case in zip(probes, cases):
+                self.assertEqual(probe["purpose"], "strict_probe")
+                self.assertEqual([mapping[s["action"]] for s in probe["steps"]], case["actions"])
+        return doc
+
+    def test_suite_covers_both_changes_and_replays_each_from_reset(self):
+        # #516. Two independent policy changes. Each sequence distinguishes
+        # both ways when refusals are included but should only run once.
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        source = source.replace("forbid false", "action rush: false => next.reserved\nforbid false")
+        old = self.stock("old", source)
+        new = self.stock("model", source.replace("rush: false", "rush: not reserved")
+                         .replace("release: reserved", "release: false"))
+        doc = self.suite(old, new, "--observe=v", "--refusals")
+        self.assertEqual(doc["owners"], ["v"])
+        self.assertEqual(doc["difference_count"], 4)
+        self.assertEqual([c["actions"] for c in doc["cases"]],
+                         [[["v.rush"]], [["v.reserve"], ["v.release"]]])
+        for case, expected in zip(doc["cases"], [{"old": "refused", "model": "applied"},
+                                                {"old": "applied", "model": "refused"}]):
+            self.assertEqual({d["only_in"]: d["witness"][-1]["outcome"] for d in case["differences"]}, expected)
+        for side in ("old", "model"):
+            driver = f"""
+state = {{}}
+def reset():
+    state['v_reserved'] = False
+def step(action):
+    if action == 'v_reserve' or (action == 'v_rush' and {side == "model"}):
+        state['v_reserved'] = True
+    elif action == 'v_release' and {side == "old"}:
+        state['v_reserved'] = False
+    else:
+        return 'rejected', None
+    return 'applied', None
+serve(reset, step, lambda: state)
+"""
+            report = self.drive(side, driver)
+            stats = report["stats"]
+            self.assertEqual((stats["episodes"], stats["steps"], stats["rejected"]), (2, 3, 1))
+            self.assertEqual([r["status"] for r in report["plan"]["results"]], ["PASS", "PASS"])
+            if side == "old":
+                bad = self.drive(side, driver.replace("v_release", "missing"), code=1)
+                self.assertEqual(bad["violation"]["reason_code"], "ENABLED_REJECTED")
+                self.assertEqual(bad["plan"]["results"][0]["status"], "PASS")
+        snapshot = {p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()}
+        again = run_xiryu(*PLAN, "--compose", str(new), "--against", str(old),
+                          "--out", str(self.out), "--cover-differences", "--observe=v")
+        self.assertEqual(again.returncode, 2)
+        self.assertEqual(snapshot, {p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()})
+        self.out = self.root / "without-refusals"
+        plain = self.suite(old, new, "--observe=v", "--shortest-common")
+        self.assertEqual(plain["difference_count"], 2)
+        self.assertEqual([c["differences"][0]["only_in"] for c in plain["cases"]], ["model", "old"])
+
+    def test_suite_only_reset_and_no_difference(self):
+        source = (EXAMPLES / "composition/stock.xry").read_text()
+        old = self.stock("old", source)
+        new = self.stock("model", source.replace("init not reserved", "init reserved"))
+        self.assertEqual(self.suite(old, old, "--observe=v", code=3)["reason"], "NoCommonDifference")
+        doc = self.suite(old, new, "--observe=v")
+        self.assertEqual(doc["difference_count"], 2)
+        case, = doc["cases"]
+        self.assertEqual(case["actions"], [])
+        self.assertEqual({d["only_in"] for d in case["differences"]}, {"old", "model"})
+        self.assertIn("--cover-differences", run_xiryu(*PLAN, "--help").stdout)
+        self.assertEqual(run_xiryu(*PLAN, "--compose", str(old), "--cover-differences",
+                                   "--out", str(self.root / "wrong")).returncode, 2)
+
+    def test_suite_suggestion_selects_one_view(self):
+        doc = self.suite(OLD, NEW, "--observe=site", "--suggest-observations")
+        self.assertEqual(doc["owners"], ["draft", "site"])
+        self.assertIn([["draft.approve"], ["site.publish"], ["draft.reopen"]],
+                      [case["actions"] for case in doc["cases"]])
+
+    def test_suite_does_not_publish_partial_results_at_cutoff(self):
+        # Two clocks give six pairs. The old model also differs on signal
+        # at reset, so the single-witness mode can finish before the cutoff.
+        paths = []
+        for name, end, guard in [("two", "x and not next.x and not next.y", "true"),
+                                 ("three", "(x and not next.x and next.y) or (y and not next.x and not next.y)", "false")]:
+            (self.root / f"v-{name}.xry").write_text(
+                "mode bmc\nsteps 3\nvar on\ninit not on\naction tick: true => not next.on\n"
+                f"action signal: {guard} => not next.on\nforbid false\n")
+            clock = ("mode bmc\nsteps 3\nvar x\nvar y\ninit not x and not y\n"
+                     f"action turn: true => (not x and not y and next.x and not next.y) or ({end})\nforbid false\n")
+            paths.append(self.stock(name, clock, components={"v": f"v-{name}.xry", "h": name + ".xry"},
+                                    sync=[["v.tick", "h.turn"]], require=["v.tick"]))
+        single = self.generate(*paths, "--observe=v", "--max-tuples=5", "--shortest-common")
+        self.assertEqual(single["actions"], [["v.signal"]])
+        self.out = self.root / "all"
+        doc = self.suite(*paths, "--observe=v", "--max-tuples=5", code=3)
+        self.assertEqual(doc["reason"], "CommonLimit")
+        self.assertEqual(self.suite(*paths, "--observe=v", "--max-tuples=6")["difference_count"], 1)
+
+    def test_suite_charges_hidden_prefix_across_cases_and_names_the_failing_case(self):
+        # Each probe first synchronizes three 40-value assignments. 78
+        # repetitions fit the 5,000,000 checks, the 79th exceeds them.
+        (self.root / "set.dsl").write_text(
+            "mode bmc\nsteps 1\nint n 0..39\ninit n == 0\n"
+            "action setmax: n == 0 => next.n == 39\nforbid false\n")
+        components = {k: {"domain": "protocol", "spec": "set.dsl"} for k in "abc"}
+        options = dict(sync=[[f"{k}.setmax" for k in "abc"]], require=["a.setmax"],
+                       guards={f"x.check{i}": {"a.n": 39} for i in range(79)})
+        paths = []
+        for name, guard in [("old", "true"), ("model", "false")]:
+            actions = "".join(f"action check{i}: {guard} => true\n" for i in range(79))
+            source = f"mode bmc\nsteps 1\nvar flag\ninit not flag\n{actions}forbid false\n"
+            paths.append(self.stock(name, source, components={**components, "x": name + ".xry"}, **options))
+        proc = run_xiryu(*PLAN, "--against", str(paths[0]), "--compose", str(paths[1]),
+                         "--observe=x", "--cover-differences", "--out", str(self.out))
+        self.assertEqual(proc.returncode, 2, proc)
+        self.assertFalse(self.out.exists())
+        self.assertIn("state checks", proc.stderr)
+        self.assertIn("old: product/difference/79 step 1", proc.stderr)
+
+        # Now old rejects each check. Its successor search fits exactly
+        # 100 * 50,000 assignments, but replay also charges step_ok.
+        for k, size in zip("abc", [25, 40, 50]):
+            (self.root / f"{k}.dsl").write_text(
+                f"mode bmc\nsteps 1\nint n 0..{size - 1}\ninit n == 0\n"
+                f"action setmax: n == 0 => next.n == {size - 1}\nforbid false\n")
+            components[k]["spec"] = f"{k}.dsl"
+        options["guards"] = {f"x.check{i}": {"a.n": 24} for i in range(100)}
+        for name, guard in [("old", "false"), ("model", "true")]:
+            actions = "".join(f"action check{i}: {guard} => true\n" for i in range(100))
+            source = f"mode bmc\nsteps 1\nvar flag\ninit not flag\n{actions}forbid false\n"
+            self.stock(name, source, components={**components, "x": name + ".xry"}, **options)
+        proc = run_xiryu(*PLAN, "--against", str(paths[0]), "--compose", str(paths[1]),
+                         "--observe=x", "--cover-differences", "--out", str(self.out))
+        self.assertEqual(proc.returncode, 2, proc)
+        self.assertFalse(self.out.exists())
+        self.assertIn("old: product/difference/100 step 1: plan replay", proc.stderr)
+        self.assertIn("state checks", proc.stderr)
+        self.assertNotIn("product/0/", proc.stderr)

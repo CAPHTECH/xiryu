@@ -1,5 +1,5 @@
 //! `xiryu test plan generate --compose`: a complete deterministic product as a protocol spec with a plan that requests
-//! every action in every reachable state or replays one shared distinguishing sequence.
+//! every action in every reachable state or replays shared distinguishing sequences.
 pub(super) mod witness;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -13,6 +13,11 @@ use crate::conformance::{int, obj, strings, text, ConfErr, MAX_CHECKS, MAX_DEPTH
 use crate::json::{parse_json, Json};
 
 type Values = Vec<Json>;
+
+struct Sequence<'a> {
+    id: String,
+    groups: &'a [Vec<String>],
+}
 
 fn identifier(name: &str) -> Result<String, ConfErr> {
     let plain = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
@@ -116,9 +121,9 @@ impl Product {
         Ok((lines.join("\n") + "\n", format!("schema = \"xiryu-obs/v1\"\n[map]\n{map}")))
     }
 
-    /// A case per reachable state and action, or one fixed sequence. The parsed protocol is checked against the product on the way,
+    /// A case per reachable state and action, or one per fixed sequence. The parsed protocol is checked against the product on the way,
     /// refused requests included.
-    fn cases(&self, p: &mut Planned, sequence: Option<&[Vec<String>]>) -> Result<Vec<Json>, ConfErr> {
+    fn cases(&self, p: &mut Planned, sequences: Option<&[Sequence<'_>]>) -> Result<Vec<Json>, ConfErr> {
         let m = &mut p.model;
         let vars: Vec<Option<usize>> = self.fields.iter().map(|(_, n)| m.names.vars.iter().position(|v| v == n)).collect();
         let acts: Vec<Option<usize>> = self.actions.iter().map(|(n, _)| m.names.actions.iter().position(|a| a == n)).collect();
@@ -134,6 +139,7 @@ impl Product {
         }
         m.renew();
         let mut search = MAX_CHECKS;
+        let multiple = sequences.is_some_and(|cases| cases.len() > 1);
         let mut advance = |s: &Vec<u32>, a: usize, cost: u64, i: usize| {
             let act = acts[a];
             let name = &self.actions[a].0;
@@ -155,6 +161,10 @@ impl Product {
                 Err(e) => {
                     let e: crate::conformance::Stop = e;
                     let (ConfErr::Limit(_, why) | ConfErr::Msg(why)) = e.into() else { return ConfErr::fail("plan replay stopped") };
+                    if multiple {
+                        // The sequence loop supplies the case ID and step.
+                        return ConfErr::fail(format!("plan replay at {name}: {why}"));
+                    }
                     return ConfErr::fail(format!("plan replay at product/{i}/{name}: {why}"));
                 }
             }
@@ -164,22 +174,37 @@ impl Product {
             let steps = path.iter().map(|&a| obj(vec![("action", text(self.actions[a].0.clone()))])).collect();
             obj(vec![("id", text(id)), ("purpose", text("strict_probe")), ("steps", Json::Array(steps))])
         };
-        if let Some(groups) = sequence {
-            if groups.len() > MAX_DEPTH {
+        if let Some(sequences) = sequences {
+            if sequences.len() > MAX_EPISODES || sequences.iter().any(|s| s.groups.len() > MAX_DEPTH) {
                 return ConfErr::fail("product exceeds plan limits");
             }
-            let mut state = first;
-            let mut path = vec![];
-            for (i, group) in groups.iter().enumerate() {
-                let a = self.actions.iter().position(|(_, ops)| ops == group)
-                    .ok_or_else(|| ConfErr::msg("unknown witness operation group"))?;
-                // One continuous case. A refused request leaves the state unchanged.
-                if let Some((_, next, _)) = advance(&state, a, 0, i)? {
-                    state = next;
+            // Each episode resets the product. Both check budgets span the entire plan.
+            let mut cases = Vec::with_capacity(sequences.len());
+            for sequence in sequences {
+                let mut state = first.clone();
+                let mut path = vec![];
+                for (i, group) in sequence.groups.iter().enumerate() {
+                    let a = self.actions.iter().position(|(_, ops)| ops == group)
+                        .ok_or_else(|| ConfErr::msg("unknown witness operation group"))?;
+                    let successor = advance(&state, a, 0, i).map_err(|err| {
+                        if !multiple {
+                            return err;
+                        }
+                        let at = |msg| format!("{} step {}: {msg}", sequence.id, i + 1);
+                        match err {
+                            ConfErr::Limit(kind, msg) => ConfErr::Limit(kind, at(msg)),
+                            ConfErr::Msg(msg) => ConfErr::msg(at(msg)),
+                            other => other,
+                        }
+                    })?;
+                    if let Some((_, next, _)) = successor {
+                        state = next;
+                    }
+                    path.push(a);
                 }
-                path.push(a);
+                cases.push(probe(sequence.id.clone(), &path));
             }
-            return Ok(vec![probe("product/witness".into(), &path)]);
+            return Ok(cases);
         }
 
         let mut seen = HashSet::from([key(&self.start)]);
@@ -243,10 +268,10 @@ impl Suite {
     }
 }
 
-fn prepare(product: &Product, graph: &Json, sequence: Option<&[Vec<String>]>) -> Result<Suite, ConfErr> {
+fn prepare(product: &Product, graph: &Json, sequences: Option<&[Sequence<'_>]>) -> Result<Suite, ConfErr> {
     let (spec, obs) = product.protocol(at(graph, &["domains"])?)?;
     let mut p = planned("protocol", Source { text: &spec, base: None, name: Some("model.dsl") }, (&obs, "obs.toml"))?;
-    let cases = product.cases(&mut p, sequence)?;
+    let cases = product.cases(&mut p, sequences)?;
     let count = cases.len();
     let inputs = Json::Object(p.domain.identity.iter().map(|(k, v)| ((*k).to_owned(), text(v.clone()))).collect());
     let plan = to_pretty_json(&obj(vec![
