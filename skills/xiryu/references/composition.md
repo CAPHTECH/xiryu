@@ -1029,8 +1029,8 @@ persists paths across processes.
 
 ## Measure known regressions
 
-When a direct regression already covers the input, measure the extra cost
-of generating, replaying and summarizing both histories. From a built xiryu checkout
+When a direct regression already covers the input, measure how long it takes
+to generate, replay and summarize both histories. From a built xiryu checkout
 with Python 3.9 and a trusted full clone of grantjenks/python-sortedcontainers:
 
 ```sh
@@ -1040,7 +1040,8 @@ python3.9 -B research/paired-replay/measure.py /path/to/python-sortedcontainers
 This executes historical Python code. Expect exit 0 and two lines (slice,
 extend) with five trials and medians in milliseconds. Compare paired_fix
 with direct_pair (one run per revision each). The driver supplies both
-inputs. Costs for this single two-step case do not predict larger runs. Each requires a direct
+inputs. Costs for this single two-step case do not predict larger runs.
+Each trial requires a direct
 failure on the parent and success on the fix, CONFORMS (0) for the
 historical pair and CONFORMANCE_VIOLATED (1) when the parent replaces
 the fix. The old model describes a known rejection. Two difference rows
