@@ -15,7 +15,7 @@ use crate::json::{parse_json, Json};
 use crate::meta_common::printable;
 use crate::sha256::sha256_hex;
 
-const MODES: [(&str, Kinds, &[&str]); 7] = [
+const MODES: [(&str, Kinds, &[&str]); 8] = [
     ("generate", Kinds { flags: &["--refusals", "--suggest-observations", "--shortest-common", "--cover-differences"], valued: &[
         "--domain", "--compose", "--against", "--observe", "--depth", "--max-tuples", "--out", "--req", "--boundaries",
     ] }, &[]),
@@ -28,6 +28,7 @@ const MODES: [(&str, Kinds, &[&str]); 7] = [
     ("extract", Kinds { flags: &[], valued: &[] }, &["report"]),
     ("minimize", Kinds { flags: &[], valued: &["--cmd", "--budget"] }, &["report", "spec", "obs"]),
     ("inspect", Kinds { flags: &["--graph"], valued: &["--domain", "--plan"] }, &["spec", "obs"]),
+    ("summarize", Kinds { flags: &[], valued: &[] }, &["dir", "old_report", "model_report"]),
 ];
 
 /// The mode with its command line.
@@ -391,6 +392,7 @@ fn run(argv: &[String]) -> Result<(u8, String), ConfErr> {
     let (mode, l) = parse(argv)?;
     match mode {
         "generate" => generate(&l),
+        "summarize" => test_compose::summary::summarize(&l.files),
         "compare" => compare(&l),
         "guide" => test_guide::guide(&l),
         "reduce" => test_guide::reduce(&l),

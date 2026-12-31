@@ -47,6 +47,11 @@ Each strict probe starts from reset. Match each plan's results to
 `cases[].id` in the generation report. A single case can cover multiple
 differences. If replay stops at a violation, later cases are unchecked.
 To drive later cases too, [continue after a case violation](#continue-after-a-case-violation).
+Keep the generated directory, including `suite.json`, and save each
+replay with `--json-out`. Use
+[`test plan summarize DIR OLD_REPORT MODEL_REPORT`](composition.md#summarize-paired-replays)
+to read both verdicts per difference without driving either implementation
+again. Counts refer to differences. Multiple rows can share one failed case.
 
 ## Compare targets
 

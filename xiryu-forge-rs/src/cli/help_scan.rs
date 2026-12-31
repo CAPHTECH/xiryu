@@ -432,7 +432,7 @@ With Python 3.11+:
 `xiryu test TOOL --help` shows the options.";
 
 pub(crate) const TEST_PLAN: Cmd = cmd(
-    r#"usage: xiryu test plan [-h] {generate,compare,guide,reduce,extract,minimize,inspect} ...
+    r#"usage: xiryu test plan [-h] {generate,compare,guide,reduce,extract,minimize,inspect,summarize} ...
 
 Serial test plans (xiryu-test-plan/v1) of a declarative spec. SPEC is a .dsl of DOMAIN, OBS its obs.toml. JSON on stdout.
   generate --domain DOMAIN --req FILE [--boundaries ACTION] SPEC OBS
@@ -449,8 +449,13 @@ Serial test plans (xiryu-test-plan/v1) of a declarative spec. SPEC is a .dsl of 
       CommonLimit means --max-tuples stopped it before a conclusion.
       --cover-differences includes a shortest shared input per first distinguishing
       transition in the selected view. Identical inputs share a case. Read cases
-      and difference_count in xiryu-compose-suite/v1. A cutoff writes no suite.
+      and difference_count in xiryu-compose-suite/v1, also saved as DIR/suite.json.
+      A cutoff writes no suite.
       Exit 3 if no difference, no shared replay path or a search limit is reached.
+  summarize DIR OLD_REPORT MODEL_REPORT
+      Match two saved conformance JSON reports to a --cover-differences suite.
+      Report both case results per difference without running a driver.
+      Exit 0 conforms, 1 violated, 2 error, 3 incomplete, 5 invalid trace.
   compare --domain DOMAIN [--retain FILE] ORIGINAL CANDIDATE SPEC OBS
       Name cases and property checks CANDIDATE drops; --retain writes CANDIDATE with them
   guide --domain DOMAIN --max-steps N [--report FILE] [--analysis-out DIR [--bindings FILE]] [--probes FILE --out FILE]
