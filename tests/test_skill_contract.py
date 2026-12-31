@@ -340,6 +340,13 @@ def _observe_trace_check_codes(tmp: Path) -> dict[str, int]:
 @requires_kernel
 @unittest.skipUnless(shutil.which("bash"), "bash is needed to run the SKILL.md examples")
 class SkillContractTest(unittest.TestCase):
+    def test_guard_input_examples(self):
+        from native_cli import native_xiryu
+
+        script = REPO / "research" / "native-guard" / "check_examples.py"
+        subprocess.run([sys.executable, "-B", str(script), str(native_xiryu())],
+                       check=True, stdout=subprocess.PIPE, timeout=120)
+
     @classmethod
     def setUpClass(cls):
         cls.text = SKILL.read_text(encoding="utf-8")
