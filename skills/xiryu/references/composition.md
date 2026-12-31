@@ -713,6 +713,11 @@ its visible `witness`. The plans in `old/` and `model/` contain the same
 two strict probes, each bound to its own protocol. Replay each plan with
 its corresponding driver as in [Replay one difference](#replay-one-difference).
 Generation does not run either implementation.
+If the fixture can reset safely after a mismatch, add
+[`--continue-on-violation`](test-plans.md#continue-after-a-case-violation)
+to each `conformance --plan` invocation. Match each `plan.results` ID to
+the generated case. A failed case can stop before the distinguishing
+request, and `NOT_RUN` cases give no evidence.
 
 For the selected owners, the search follows shared inputs until the
 opposite model can no longer explain the visible history, including

@@ -2,6 +2,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::child::Child;
+use super::continuation_impl::decide;
+use super::continuation_spec::Mode;
 use super::judge::{projected, remark, violated, violation, Belief, Judge, MAX_SAMPLE};
 use super::model::{Model, State};
 use super::obs::{Ghosts, Image, Obs};
@@ -447,7 +449,13 @@ impl Cases {
 }
 
 /// Drive the implementation; an error has no verdict.
-pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Settings) -> Result<Report, ConfErr> {
+pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, set: Settings) -> Result<Report, ConfErr> {
+    drive_with_policy(m, input, plan, set, false)
+}
+
+pub(crate) fn drive_with_policy(
+    m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Settings, continue_on_violation: bool,
+) -> Result<Report, ConfErr> {
     if input.argv.is_empty() {
         return ConfErr::fail("--cmd is empty");
     }
@@ -501,6 +509,8 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
     }
 
     let mut found: Option<Violation> = None;
+    let mode = if set.pbt.is_some() { Mode::Pbt } else if continue_on_violation { Mode::Continue } else { Mode::Default };
+    let mut stopped = false;
     let mut episodes = 0;
     for e in 0..set.episodes {
         let mut ep = Episode::default();
@@ -542,11 +552,17 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
                     t = ep.log.len().saturating_sub(1);
                     c.results[e].status = v.status;
                     c.results[e].reason = Some(v.reason);
+                    if continue_on_violation && v.status != "INCOMPLETE" {
+                        c.results[e].failure = Some((t, ep.log.last().and_then(LogItem::action)));
+                    }
                 }
-                (v.episode, v.step, v.log) = (Some(e), Some(t), ep.log);
-                let stop = set.pbt.is_some() || v.status != "INCOMPLETE";
-                found = Some(*v);
-                if stop {
+                let decision = decide(mode, found.as_ref().map(|f| f.status), v.status, v.reason);
+                if decision.replace {
+                    (v.episode, v.step, v.log) = (Some(e), Some(t), ep.log);
+                    found = Some(*v);
+                }
+                if decision.stop {
+                    stopped = true;
                     break;
                 }
             }
@@ -556,20 +572,30 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
     if planned.is_some() || found.is_none() {
         clean_exit(&mut d.child, exit_code, set.timeout)?;
     }
-    if found.as_ref().is_none_or(|v| v.status == "INCOMPLETE") {
+    let no_violation = found.as_ref().is_none_or(|v| v.status == "INCOMPLETE");
+    if no_violation || (continue_on_violation && !stopped) {
         // An unreached witness creates no obligation; a probe that was never applied must still be reported.
         let never: Vec<usize> = match &planned {
             None => d.judge.never_applied(),
+            Some(c) if !no_violation => {
+                // A continued run can contain an invalid "applied" answer. Only
+                // steps accepted by the judge reached the observation rows.
+                let applied: HashSet<_> = c.results.iter().flat_map(|r| &r.rows)
+                    .filter(|r| r.applied).filter_map(|r| r.action).collect();
+                c.probes.keys().copied().filter(|a| !applied.contains(a)).collect()
+            }
             Some(c) => c.probes.keys().copied().filter(|&a| d.judge.stats[a].applied == 0).collect(),
         };
-        if !never.is_empty() {
-            let names: Vec<&str> = never.iter().map(|&a| d.judge.m.names.actions[a].as_str()).collect();
-            if let Some(c) = &mut planned {
-                for e in never.iter().flat_map(|a| &c.probes[a]) {
+        if let Some(c) = &mut planned {
+            for e in never.iter().flat_map(|a| &c.probes[a]) {
+                if c.results[*e].failure.is_none() {
                     c.results[*e].status = "CONFORMANCE_VIOLATED";
                     c.results[*e].reason = Some("NEVER_APPLIED");
                 }
             }
+        }
+        if no_violation && !never.is_empty() {
+            let names: Vec<&str> = never.iter().map(|&a| d.judge.m.names.actions[a].as_str()).collect();
             found = Some(Violation {
                 status: "CONFORMANCE_VIOLATED",
                 reason: "NEVER_APPLIED",

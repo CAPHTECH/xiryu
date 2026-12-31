@@ -7,13 +7,13 @@ use super::options::{command, domain_file, emit, finish, keep_inputs, number, sp
 use super::tools::VERSION;
 use super::{help_scan, include_base_for_path, py_path_str, read_utf8_file, trace_cmd};
 use crate::tv::TvScope;
-use crate::conformance::{contracts, drive, pbt, ConfErr, Context, Input, Model, Plan, Settings, Strategy, Unit};
+use crate::conformance::{contracts, drive_with_policy, pbt, ConfErr, Context, Input, Model, Plan, Settings, Strategy, Unit};
 use crate::json::Json;
 use crate::meta_common::printable;
 use crate::py_text::py_repr;
 
 const KINDS: Kinds = Kinds {
-    flags: &["--check-properties", "--require-enabled", "--no-check-init", "--require-action-coverage", "--json"],
+    flags: &["--check-properties", "--continue-on-violation", "--require-enabled", "--no-check-init", "--require-action-coverage", "--json"],
     valued: &[
         "--domain", "--cmd", "--export-contracts", "--plan", "--pbt", "--pbt-strategy", "--mutation-action", "--reference-cmd",
         "--json-out", "--shrink-budget", "--episodes", "--depth", "--seed", "--timeout", "--parallel-rate",
@@ -41,6 +41,7 @@ pub(super) struct Args {
     pub timeout: Option<f64>,
     pub parallel_rate: Option<f64>,
     pub check_properties: bool,
+    pub continue_on_violation: bool,
     pub require_enabled: bool,
     pub no_check_init: bool,
     pub coverage: bool,
@@ -56,6 +57,7 @@ fn parse(argv: &[String]) -> Result<Args, ConfErr> {
     for (name, value) in options {
         match name {
             "--check-properties" => a.check_properties = true,
+            "--continue-on-violation" => a.continue_on_violation = true,
             "--require-enabled" => a.require_enabled = true,
             "--no-check-init" => a.no_check_init = true,
             "--require-action-coverage" => a.coverage = true,
@@ -98,6 +100,9 @@ fn check(a: &Args) -> Result<(), ConfErr> {
     let domain = a.domain.as_deref().map(domain_file);
     let inputs: Vec<&str> = a.files.iter().chain(&a.plan).chain(&domain).map(String::as_str).collect();
     keep_inputs(&[("--json-out", a.json_out.as_deref()), ("--export-contracts", a.export.as_deref())], &inputs)?;
+    if a.continue_on_violation && a.plan.is_none() {
+        return ConfErr::fail("--continue-on-violation requires --plan");
+    }
     if a.strategy.is_some() && a.pbt.is_none() {
         return ConfErr::fail("--pbt-strategy requires --pbt");
     }
@@ -317,7 +322,7 @@ pub(super) fn run_with_registry(
         unit: a.unit.clone(),
     };
     let input = Input { obs: &obs, argv: &argv };
-    let report = drive(&mut model, &input, plan.as_ref(), set)?;
+    let report = drive_with_policy(&mut model, &input, plan.as_ref(), set, a.continue_on_violation)?;
     let cx = Context { domain: domain.as_ref(), version: VERSION };
     let (json, lines) = match (&a.pbt, &domain) {
         (Some(dir), Some(d)) => {
@@ -343,10 +348,10 @@ pub(super) fn run_with_registry(
             let saved = session.save(&report, &spec, &obs_path)?;
             (saved.json, saved.lines)
         }
-        _ => (report.json(&model, &cx), vec![]),
+        _ => (report.json_with_policy(&model, &cx, a.continue_on_violation), vec![]),
     };
     let _ = schema;
-    let mut text = report.text(&model, &cx, &lines);
+    let mut text = report.text_with_policy(&model, &cx, &lines, a.continue_on_violation);
     if let Some(ref dname) = tier2_domain {
         text.push_str(&format!(
             "[xiryu] Assurance: {}\n",

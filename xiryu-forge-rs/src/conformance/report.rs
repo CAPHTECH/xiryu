@@ -219,6 +219,9 @@ impl Report {
             ),
             ("COVERAGE_INSUFFICIENT", _) => "the driven episodes conform, but some drivable action was never applied \
                  (--require-action-coverage); dynamic conformance, not a proof".into(),
+            ("INVALID_TRACE", _) if self.results.iter().any(|r| r.status == "CONFORMANCE_VIOLATED") => {
+                format!("not a proof: a driven state could not be projected ({reason}), earlier violations are recorded in plan.results")
+            }
             ("INVALID_TRACE", _) => {
                 format!("not a proof: a driven state could not be projected ({reason}), conformance not judged")
             }
@@ -263,7 +266,7 @@ impl Report {
         obj(f)
     }
 
-    fn settings_json(&self, m: &Model) -> Json {
+    fn settings_json(&self, m: &Model, continue_on_violation: bool) -> Json {
         let s = &self.settings;
         let mut f = vec![
             ("episodes", int(s.episodes)),
@@ -280,6 +283,9 @@ impl Report {
         if self.plan.is_some() {
             f.push(("check_properties", Json::Bool(s.check_properties)));
         }
+        if continue_on_violation {
+            f.push(("continue_on_violation", Json::Bool(true)));
+        }
         match s.pbt {
             Some(Strategy::Coverage) => f.push(("pbt_strategy", text("coverage"))),
             Some(Strategy::Mutation(a)) => {
@@ -292,6 +298,10 @@ impl Report {
     }
 
     pub fn json(&self, m: &Model, cx: &Context<'_>) -> Json {
+        self.json_with_policy(m, cx, false)
+    }
+
+    pub(crate) fn json_with_policy(&self, m: &Model, cx: &Context<'_>, continue_on_violation: bool) -> Json {
         let acts = |xs: &[usize]| strings(xs.iter().map(|&a| m.names.actions[a].clone()));
         let per_action = |f: &dyn Fn(usize) -> Json| {
             Json::Object((0..m.len()).map(|a| (m.names.actions[a].clone(), f(a))).collect())
@@ -303,7 +313,7 @@ impl Report {
             ("assurance", text("dynamic conformance of the driven runs only; not a proof")),
             ("command", if self.plan.is_some() { strings(["<external target>"]) } else { strings(self.argv.iter().cloned()) }),
             ("protocol", text("xiryu-stdio/v1")),
-            ("settings", self.settings_json(m)),
+            ("settings", self.settings_json(m, continue_on_violation)),
             ("roles", per_action(&|a| text(m.roles[a].clone()))),
         ];
         if let Some(d) = cx.domain {
@@ -325,6 +335,10 @@ impl Report {
                     ("observations", Json::Array(r.rows.iter().map(|r| row_json(r, m)).collect())),
                 ];
                 f.extend(r.reason.map(|x| ("reason", text(x))));
+                if let Some((step, action)) = r.failure {
+                    f.push(("failure_step", int(step)));
+                    f.extend(action.map(|a| ("failure_action", text(m.names.actions[a].clone()))));
+                }
                 obj(f)
             });
             let doc = document(p, m, d);
@@ -365,7 +379,11 @@ impl Report {
             })),
             ("actions_never_applied", acts(&self.unapplied)),
             ("parallel_pairs", Json::Array(pairs.collect())),
-            ("counted_over", text("every driven step until the first violation")),
+            ("counted_over", text(if continue_on_violation {
+                "every driven step across executed cases"
+            } else {
+                "every driven step until the first violation"
+            })),
         ];
         coverage.extend(self.guidance.clone().map(|g| ("guidance", g)));
         coverage.extend(self.plan.as_ref().map(|p| ("plan", summary(&p.cases, &self.results, m))));
@@ -391,6 +409,10 @@ impl Report {
 
     /// `extra`: lines about saved PBT artifacts.
     pub fn text(&self, m: &Model, cx: &Context<'_>, extra: &[String]) -> String {
+        self.text_with_policy(m, cx, extra, false)
+    }
+
+    pub(crate) fn text_with_policy(&self, m: &Model, cx: &Context<'_>, extra: &[String], continue_on_violation: bool) -> String {
         let act = |a: usize| m.names.actions[a].as_str();
         let list = |xs: &[usize]| if xs.is_empty() { "-".into() } else { xs.iter().map(|&a| act(a)).collect::<Vec<_>>().join(", ") };
         let each = |f: &dyn Fn(usize) -> String| (0..m.len()).map(f).collect::<Vec<_>>().join(", ");
@@ -404,7 +426,21 @@ impl Report {
             ),
         ];
         if let Some(p) = &self.plan {
-            out.extend(p.cases.iter().zip(&self.results).map(|(c, r)| format!("Case {}: {}", printable(&c.id), r.status)));
+            for (c, r) in p.cases.iter().zip(&self.results) {
+                let mut line = format!("Case {}: {}", printable(&c.id), r.status);
+                if continue_on_violation {
+                    if let Some(reason) = r.reason {
+                        line.push_str(&format!(" {reason}"));
+                    }
+                    if let Some((step, action)) = r.failure {
+                        line.push_str(&format!(" at step {step}"));
+                        if let Some(a) = action {
+                            line.push_str(&format!(" ({})", printable(act(a))));
+                        }
+                    }
+                }
+                out.push(line);
+            }
         }
         out.extend(extra.iter().cloned());
         if let Some(d) = cx.domain {

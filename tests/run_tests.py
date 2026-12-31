@@ -90,6 +90,7 @@ SMOKE_TESTS = (
     "test_requirement_workflow_sugar",
     "test_distinguish",
     "test_dsfl_plan",
+    "test_plan_continue",
     "test_plan_evidence",
     "test_review_evidence",
     "test_verification_adequacy",

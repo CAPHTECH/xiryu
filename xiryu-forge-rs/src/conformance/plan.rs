@@ -73,13 +73,15 @@ pub struct Row {
 pub struct CaseResult {
     pub status: &'static str,
     pub reason: Option<&'static str>,
+    /// Step and requested action for a local violation (step zero is reset).
+    pub(super) failure: Option<(usize, Option<usize>)>,
     pub planned: usize,
     pub rows: Vec<Row>,
 }
 
 impl CaseResult {
     pub fn new(planned: usize) -> Self {
-        CaseResult { status: "NOT_RUN", reason: None, planned, rows: vec![] }
+        CaseResult { status: "NOT_RUN", reason: None, failure: None, planned, rows: vec![] }
     }
 }
 

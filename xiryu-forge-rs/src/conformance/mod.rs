@@ -8,6 +8,10 @@
 pub mod adequacy;
 pub mod bindings;
 mod child;
+#[cfg(test)]
+mod continuation_conformance;
+mod continuation_impl;
+mod continuation_spec;
 pub mod contracts;
 mod drive;
 pub mod evidence;
@@ -34,6 +38,7 @@ pub use child::strict_json;
 pub use child::stop_child;
 pub use contrast::{contrast, listing, Compared, Contrast};
 pub use drive::{drive, Input, Settings};
+pub(crate) use drive::drive_with_policy;
 pub use expr::is_ident;
 pub use model::{Stop, MAX_CHECKS};
 pub use model::Model;
