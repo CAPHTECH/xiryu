@@ -32,11 +32,14 @@
 
 ## 再現
 
-信頼する上流の履歴を実行できる環境で、リポジトリのルートから実行する。
-M28 時点の release CLI と、対象用の CPython 3.9.25 の絶対パスを使用する。
+信頼する上流の履歴を実行できる環境で、xiryu のルートから実行する。
+CLI とテンプレート、記録、直接検査を同じコミットで固定する。
+ホスト側の python3 は通常の開発環境のままにし、上流実行用に CPython 3.9.25 を別途指定する。
 run.py の終了値だけでは成否を判定できない。3組の構文エラーは標準エラーにも出る。
 
 ```sh
+git worktree add --detach /tmp/m28-xiryu e6566bc10c8dc10b653f9f6c9f1969c81eecbf93
+cd /tmp/m28-xiryu
 git clone https://github.com/grantjenks/python-sortedcontainers.git /tmp/m28-sorted
 (cd xiryu-forge-rs && cargo build --release)
 (cd xiryu-kernel && cargo build --release)
