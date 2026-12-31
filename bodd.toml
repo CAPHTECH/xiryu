@@ -16,6 +16,8 @@ spec_paths = [
   "xiryu-forge-rs/src/compose/observation_spec.rs",
   "xiryu-forge-rs/src/compose/observation_conformance.rs",
   "tests/test_composition_observation.py",
+  "xiryu-forge-rs/src/compose/refusal_conformance.rs",
+  "tests/test_composition_refusals.py",
   "xiryu-forge-rs/src/compose/suggestion_spec.rs",
   "xiryu-forge-rs/src/compose/suggestion_conformance.rs",
   "tests/test_composition_suggestion.py",

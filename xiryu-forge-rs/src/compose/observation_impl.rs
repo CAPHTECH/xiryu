@@ -51,7 +51,14 @@ impl<'a> Graph<'a> {
                 .filter(|(k, _)| selected(k))
                 .map(|(k, v)| (k.clone(), *v))
                 .collect();
-            edges.push((Frame { actions, state }, &step.state));
+            edges.push((
+                Frame {
+                    actions,
+                    state,
+                    refused: false,
+                },
+                &step.state,
+            ));
         }
         graph
     }
@@ -82,6 +89,17 @@ impl<'a> Graph<'a> {
         }
         moves
     }
+}
+
+pub(crate) fn compare_attempts(
+    _old: &Report,
+    _model: &Report,
+    _owners: &BTreeSet<String>,
+    _max_pairs: usize,
+    _old_groups: &[Vec<String>],
+    _model_groups: &[Vec<String>],
+) -> Observation {
+    todo!("ASSUMPTION_NEEDED: #510 Q5-Q6")
 }
 
 pub(crate) fn compare_observed(
