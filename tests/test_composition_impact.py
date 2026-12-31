@@ -110,6 +110,47 @@ class CompositionImpact(unittest.TestCase):
             self.assertEqual(self.cli(*args).returncode, 0)
             self.assertEqual(self.cache.read_bytes(), saved)
 
+    def test_auto_tries_fresh_scopes_only_after_refinement_misses(self):
+        # Q5. Five candidates cover checkout (one start and four edges).
+        # Both concrete and abstract products need more with the extra log.
+        budget = ("--max-tuples", 5)
+        full = self.cli(*budget)
+        self.assertEqual(full.returncode, 3)
+        self.assertEqual(json.loads(full.stdout)["model"]["status"], "TupleLimit")
+        self.assertEqual(self.cli("--strategy=refine", *budget).stdout, full.stdout)
+        auto = self.cli("--strategy=auto", *budget)
+        self.assertEqual(auto.returncode, 0, auto)
+        self.assertFalse(self.cache.parent.exists())
+        expected = self.safe(5, 0, *budget)
+        self.assertEqual(json.loads(auto.stdout), expected)
+        # A valid warm cache would instead return zero fresh states.
+        saved = self.cache.read_bytes()
+        self.assertEqual(self.cli("--strategy=auto", *budget).stdout, auto.stdout)
+        plain = run_xiryu("compose", "--strategy", "auto", "--max-tuples", "5", str(self.path))
+        self.assertEqual((plain.returncode, result_line(plain.stdout)), (0, "SAFE"))
+        self.assertIn("impact", result_line(plain.stdout, "[xiryu] Scope: "))
+        self.assertEqual(self.cache.read_bytes(), saved)
+
+    def test_auto_keeps_priorities_limits_and_partial_witnesses(self):
+        # Q5. Explicit impact can also finish at 12 tuples or depth 3.
+        # A completed refinement wins, and a depth cutoff alone never retries.
+        refine = self.cli("--strategy=refine", "--max-tuples", 12)
+        self.assertEqual(json.loads(refine.stdout)["schema"], "xiryu-compose-refinement/v1")
+        self.assertEqual(self.cli("--strategy=auto", "--max-tuples", 12).stdout, refine.stdout)
+        for flags in [("--max-tuples", 4), ("--depth", 3), ("--max-tuples", 5, "--graph"),
+                      ("--max-tuples", 5, self.path), ("--max-tuples", 5, "--incremental")]:
+            with self.subTest(flags=flags):
+                full = self.cli(*flags)
+                self.assertEqual(full.returncode, 3, full)
+                actual = self.cli("--strategy=auto", *flags)
+                self.assertEqual((actual.returncode, actual.stdout), (3, full.stdout))
+        del self.doc["guards"]["stock.release"]
+        full = self.cli("--max-tuples", 14)
+        self.assertIn("paid_without_stock", json.loads(full.stdout)["model"]["violations"])
+        actual = self.cli("--strategy=auto", "--max-tuples", 14)
+        self.assertEqual((actual.returncode, actual.stdout), (3, full.stdout))
+        self.assertFalse(self.cache.parent.exists())
+
     def test_options_plain_and_write_failure(self):
         self.assertIn("impact", run_xiryu("compose", "--help").stdout)
         for flags in [(MODE, "--incremental"), ("--incremental", MODE, "--strategy=auto")]:

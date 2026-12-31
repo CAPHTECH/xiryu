@@ -29,7 +29,7 @@
 //! charge every initial candidate and enabled edge, including revisits.
 //! As in graph_report, no enabled step may leave a state at the depth bound.
 //!
-//! [Q4] CLI --strategy impact only. No --incremental. Comparison, graph,
+//! [Q4] Explicit --strategy impact. No --incremental. Comparison, graph,
 //! external actions and no rules go directly to full. Read failures miss,
 //! write failures warn. Only successful reduction can update the separate
 //! .xiryu-cache/<manifest basename>.impact.json. Report SAFE (0) under
@@ -37,6 +37,11 @@
 //! names, and state counts. checked_states sums fresh states, validated_states
 //! sums revalidated states. Count overlap per scope. Full fallback keeps
 //! the existing xiryu-compose/v1 report including concrete witnesses.
+//!
+//! [Q5] #502. Only after the eligible auto retry in refinement_spec Q6
+//! returns None, try impact with the same limits and no cache input.
+//! Report only reduced SAFE as in Q4, with empty reused, zero validated
+//! states, and no cache I/O. None keeps the first report. Errors propagate.
 use crate::json::Json;
 
 #[derive(Debug, PartialEq, Eq)]
