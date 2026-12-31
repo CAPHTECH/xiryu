@@ -414,3 +414,23 @@ serve(reset, step, lambda: state)
         self.assertFalse(self.out.exists())
         self.assertIn("state checks", proc.stderr)
         self.assertIn("old: product/difference/79 step 1", proc.stderr)
+
+        # Now old rejects each check. Its successor search fits exactly
+        # 100 * 50,000 assignments, but replay also charges step_ok.
+        for k, size in zip("abc", [25, 40, 50]):
+            (self.root / f"{k}.dsl").write_text(
+                f"mode bmc\nsteps 1\nint n 0..{size - 1}\ninit n == 0\n"
+                f"action setmax: n == 0 => next.n == {size - 1}\nforbid false\n")
+            components[k]["spec"] = f"{k}.dsl"
+        options["guards"] = {f"x.check{i}": {"a.n": 24} for i in range(100)}
+        for name, guard in [("old", "false"), ("model", "true")]:
+            actions = "".join(f"action check{i}: {guard} => true\n" for i in range(100))
+            source = f"mode bmc\nsteps 1\nvar flag\ninit not flag\n{actions}forbid false\n"
+            self.stock(name, source, components={**components, "x": name + ".xry"}, **options)
+        proc = run_xiryu(*PLAN, "--against", str(paths[0]), "--compose", str(paths[1]),
+                         "--observe=x", "--cover-differences", "--out", str(self.out))
+        self.assertEqual(proc.returncode, 2, proc)
+        self.assertFalse(self.out.exists())
+        self.assertIn("old: product/difference/100 step 1: plan replay", proc.stderr)
+        self.assertIn("state checks", proc.stderr)
+        self.assertNotIn("product/0/", proc.stderr)
