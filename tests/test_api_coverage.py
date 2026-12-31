@@ -83,3 +83,37 @@ class _Private:
         self.assertEqual(rows["SortedDict.__ior__"]["origin"], "builtin_candidate")
         self.assertEqual(rows["SortedDict.pop"]["origin"], "source")
         self.assertEqual(rows["SortedDict.get"]["status"], "UNMODELED")
+
+    def test_conditional_bindings_and_noncallable_constants(self):
+        # Q5. A sibling or accessor must not disappear behind another call.
+        source = """try:
+    def send(): ...
+except ImportError:
+    pass
+retry = send
+class Client:
+    def __enter__(self): ...
+    def __exit__(self, *args): ...
+    @property
+    def ready(self): ...
+    @ready.setter
+    def ready(self, value): ...
+    def put(self): ...
+    enqueue = put
+    timeout = 3
+class Map(dict[str, int]): pass
+def reset(): ...
+"""
+        symbols = api.inventory(source, driver=False)
+        for name in ("send", "retry", "Client.__exit__", "Client.__enter__",
+                     "Client.ready", "Client.ready[setter]", "Client.put",
+                     "Client.enqueue", "Map.__ior__", "reset"):
+            self.assertIn(name, symbols)
+        self.assertNotIn("Client.timeout", symbols)
+        bindings = api.bind(symbols, {"send": "input"}, ["retry=send"])
+        report = api.summarize(symbols, bindings, [[{}, dict(action="send",
+                               outcome="applied", calls={"send": []})]])
+        rows = {r["symbol"]: r for r in report["operations"]}
+        self.assertEqual(rows["retry"]["origin"], "alias_candidate")
+        self.assertEqual(rows["retry"]["status"], "NOT_MEASURED")
+        self.assertEqual(rows["send"]["status"], "OBSERVED")

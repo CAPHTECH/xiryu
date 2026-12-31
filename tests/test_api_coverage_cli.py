@@ -98,3 +98,34 @@ def snapshot(): return {"saved": True}
             self.scan("--structure", "--probe-python", sys.executable,
                       "--driver", str(self.source), *invalid, code=2)
             self.assertFalse(marker.exists())
+
+    def test_getter_and_setter_are_separate(self):
+        for write in (False, True):
+            self.source.write_text(f"""class State:
+    @property
+    def saved(self): return False
+    @saved.setter
+    def saved(self, flag): pass
+def reset(): pass
+def step(action):
+    obj = State()
+    current = obj.saved
+    {"obj.saved = True" if write else "pass"}
+    return "applied", None
+def snapshot(): return {{"saved": False}}
+""")
+            rows = self.scan("--structure", "--driver", str(self.source),
+                             "--probe-python", sys.executable,
+                             "--operation", "State.saved=submit",
+                             "--operation", "State.saved[setter]=submit",
+                             result="REVIEW_REQUIRED" if write else "COVERAGE_INSUFFICIENT")
+            self.assertEqual(rows["State.saved"]["status"], "OBSERVED")
+            self.assertEqual(rows["State.saved[setter]"]["status"],
+                             "OBSERVED" if write else "UNEXERCISED")
+
+    def test_separate_driver_and_probe_opt_in(self):
+        self.source.write_text("def reset(): pass\n")
+        driver = self.source.with_name("driver.py")
+        driver.write_text("raise AssertionError('must not run')\n")
+        self.assertIn("reset", self.scan("--driver", str(driver)))
+        self.scan("--probe-python", sys.executable, "--driver", str(driver), code=2)
