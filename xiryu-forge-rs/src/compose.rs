@@ -6,6 +6,11 @@ pub mod import_impl;
 pub mod import_spec;
 pub mod progress;
 #[cfg(test)]
+mod recheck_conformance;
+mod recheck_impl;
+mod recheck_spec;
+pub(crate) use recheck_impl::recheck;
+#[cfg(test)]
 mod refinement_conformance;
 mod refinement_impl;
 pub(crate) mod refinement_spec;
