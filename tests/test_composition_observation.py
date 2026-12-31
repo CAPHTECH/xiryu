@@ -101,6 +101,36 @@ class ObservationTest(unittest.TestCase):
             self.assertEqual([f["actions"] for f in obs["witness"]], [[], actions])
             self.assertEqual(len(obs["witness"][1]["state"]), len(owners))
 
+    def test_pair_limit_after_both_products_finish(self):
+        # Q3-Q4. The hidden clocks have periods 2 and 3. Each concrete graph
+        # costs <=4 tuples but the visible tick repeats after six state pairs.
+        (self.root / "v.xry").write_text(
+            "mode bmc\nsteps 3\nvar on\ninit not on\naction tick: true => not next.on\nforbid false\n")
+        paths = []
+        for period, rest in [
+            (2, "(x and not next.x and not next.y)"),
+            (3, "(x and not next.x and next.y) or (y and not next.x and not next.y)"),
+        ]:
+            clock = f"h{period}.xry"
+            (self.root / clock).write_text(
+                "mode bmc\nsteps 3\nvar x\nvar y\ninit not x and not y\n"
+                f"action turn: true => (not x and not y and next.x and not next.y) or {rest}\n"
+                "forbid false\n")
+            path = self.root / f"m{period}.json"
+            path.write_text(json.dumps({"components": {"v": "v.xry", "h": clock},
+                                        "sync": [["h.turn", "v.tick"]], "require": ["v.tick"]}))
+            paths.append(path)
+        self.compare(*paths, ["v"], "EQUIVALENT", 1, "--max-tuples", "6")
+        proc = run_xiryu("compose", "--json", "--observe", "v", "--max-tuples", "5",
+                         *map(str, paths))
+        self.assertEqual(proc.returncode, 3, proc)
+        doc = json.loads(proc.stdout)
+        self.assertEqual((doc["result"], doc["exit_code"], doc["full_result"]),
+                         ("INCOMPLETE", 3, "CHANGED"))
+        self.assertIsNotNone(doc["delta"])
+        self.assertEqual(doc["observation"], {"owners": ["v"], "result": "INCOMPLETE",
+                                              "reason": "PairLimit", "only_in": None, "witness": None})
+
     def test_reject_invalid_scope(self):
         path = str(SOURCE / "checkout.json")
         for args in [("stock", path), ("unknown", path, path), ("stock.reserved", path, path),
