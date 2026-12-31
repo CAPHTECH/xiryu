@@ -162,6 +162,37 @@ class CompositionSummary(unittest.TestCase):
         old.write_text(json.dumps(doc))
         self.summary(old, model, 2)
 
+    def test_integer_enum_and_unrequested_external_action(self):
+        for side, end in (("old", 1), ("model", 2)):
+            (self.root/f"{side}.dsl").write_text(
+                "mode bmc\nsteps 2\nint n 0..2\nenum phase = ready | done\ninit n == 0 and phase == ready\n"
+                f"action go: n == 0 => next.n == {end} and next.phase == done\n"
+                "action outside: phase == done => next.n == 0 and next.phase == ready\nforbid false\n")
+            (self.root/f"{side}.json").write_text(json.dumps(dict(
+                components={"v": dict(domain="protocol", spec=f"{side}.dsl")},
+                require=["v.go"], external=["v.outside"])))
+        p = run_native(["test", "plan", "generate", "--compose", self.root/"model.json",
+                        "--against", self.root/"old.json", "--observe", "v", "--cover-differences",
+                        "--out", self.pair])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.driver.write_text(f"import sys\nsys.path.insert(0, {str(EXAMPLES/'conformance/payment')!r})\n" + """
+from stdio_driver import serve
+s = {}
+def step(name):
+    s.update(v_n=int(sys.argv[1]), v_phase='done')
+    return 'applied', None
+serve(lambda: s.update(v_n=0, v_phase='ready'), step, s.copy)
+""")
+        paths = []
+        for side, end in (("old", "1"), ("model", "2")):
+            path = self.replay(side, end, 3, "--require-action-coverage")
+            doc = json.loads(path.read_bytes())
+            self.assertEqual(doc["coverage"]["actions_never_applied"], ["v_outside"])
+            path.write_text(json.dumps(doc, sort_keys=True))
+            paths.append(path)
+        r = self.summary(*paths, code=3)
+        self.assertEqual(r["counts"]["CONFORMS"], 2)
+
     def test_reject_wrong_pair_and_inconsistent_evidence(self):
         self.generate()
         old = self.replay("old", "old", 0)

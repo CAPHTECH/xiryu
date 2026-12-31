@@ -1,6 +1,6 @@
 //! Join saved evidence only. The generator supplies the case order, mappings and
 //! witnesses. Neither the report's command nor the original products are needed.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::summary_impl::{combine, consistent};
@@ -79,24 +79,15 @@ fn check_witness(
         if count != values.len() {
             return ConfErr::fail("witness state does not match the selected fields");
         }
-        let outcome = if refusals {
-            Some(string(frame, &["outcome"])?)
-        } else {
-            None
+        let expected = match (refusals, step, frame.get("outcome")) {
+            (false, _, None) => "applied",
+            (true, 0, Some(Json::Str(v))) if v == "initial" => "initial",
+            (true, 1.., Some(Json::Str(v))) if v == "applied" => "applied",
+            (true, 1.., Some(Json::Str(v))) if v == "refused" => "rejected",
+            _ => return ConfErr::fail("invalid witness outcome"),
         };
-        if !refusals && frame.get("outcome").is_some()
-            || refusals
-                && if step == 0 {
-                    outcome != Some("initial")
-                } else {
-                    !matches!(outcome, Some("applied" | "refused"))
-                }
-        {
-            return ConfErr::fail("invalid witness outcome");
-        }
         if let Some(row) = rows.get(step).filter(|_| step > 0) {
-            let applied = string(row, &["outcome"])? == "applied";
-            if applied == (outcome == Some("refused")) {
+            if string(row, &["outcome"])? != expected {
                 return ConfErr::fail("observed outcome does not match the witness");
             }
         }
@@ -110,6 +101,52 @@ fn check_witness(
 struct Replay<'a> {
     status: &'a str,
     cases: Vec<Json>,
+}
+
+// On an all-PASS run every request has an observation. Reconstruct coverage
+// from those rows, including actions absent from the plan but in the product.
+fn check_coverage(report: &Json, mapping: &Json, results: &[Json], status: &str) -> Result<(), ConfErr> {
+    let Json::Object(actions) = at(mapping, &["actions"])? else {
+        return ConfErr::fail("invalid action mapping");
+    };
+    let mut counts: BTreeMap<_, _> = actions.iter().map(|(name, _)| (name.as_str(), [0usize; 2])).collect();
+    for case in results {
+        for row in list(case, &["observations"])?.iter().skip(1) {
+            let name = string(row, &["action"])?;
+            let pair = counts
+                .get_mut(name)
+                .ok_or_else(|| ConfErr::msg("unmapped observation"))?;
+            pair[usize::from(string(row, &["outcome"])? == "applied")] += 1;
+        }
+    }
+    let mut missing = BTreeSet::new();
+    let mut total = 0;
+    for (name, [no, yes]) in counts {
+        let stats = at(report, &["coverage", "actions", name])?;
+        if index(stats, &["applied"])? != yes
+            || index(stats, &["rejected"])? != no
+            || index(stats, &["attempted"])? != yes + no
+        {
+            return ConfErr::fail(format!("inconsistent replay coverage for {name}"));
+        }
+        total += yes;
+        if yes == 0 {
+            missing.insert(name);
+        }
+    }
+    let never = list(report, &["coverage", "actions_never_applied"])?;
+    let required = at(report, &["settings", "require_action_coverage"])?
+        .as_bool()
+        .ok_or_else(|| ConfErr::msg("invalid coverage setting"))?;
+    if never.len() != missing.len()
+        || never.iter().any(|a| !missing.remove(a.as_str().unwrap_or("")))
+        || (required && !never.is_empty()) != (status == "COVERAGE_INSUFFICIENT")
+        || index(report, &["stats", "applied"])? != total
+        || index(report, &["stats", "rejected"])? != index(report, &["stats", "steps"])?.saturating_sub(total)
+    {
+        return ConfErr::fail("inconsistent replay coverage");
+    }
+    Ok(())
 }
 
 fn replay<'a>(
@@ -262,17 +299,15 @@ fn replay<'a>(
                 && string(violation, &["reason_code"])? == why
         }
     };
-    let coverage = at(settings, &["require_action_coverage"])?
-        .as_bool()
-        .ok_or_else(|| ConfErr::msg("invalid coverage setting"))?;
-    let missed = coverage && !list(report, &["coverage", "actions_never_applied"])?.is_empty();
     if !consistent(status, continued, &statuses)
         || !matches
-        || finding.is_none() && missed != (status == "COVERAGE_INSUFFICIENT")
         || index(report, &["stats", "episodes"])? != episodes
         || index(report, &["stats", "steps"])? != requests
     {
         return ConfErr::fail(format!("{side}: inconsistent run verdict or totals"));
+    }
+    if finding.is_none() {
+        check_coverage(report, &mapping, results, status)?;
     }
     Ok(Replay {
         status,

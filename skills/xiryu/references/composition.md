@@ -541,6 +541,8 @@ a placeholder. Regenerate after source changes. It requires a unique reset,
 determinism, distinct protocol identifiers and a small enough model for
 the protocol and conformance limits. Unsafe, incomplete and invalid products
 do not produce a suite. Existing output directories are refused.
+For example, `compose` can inspect a map cell such as `idp.revoked[alice]`,
+but the bracketed name cannot be exported as a protocol identifier (exit 2).
 
 The correct driver yields CONFORMS (0) with 12 resets and 24 steps including
 8 rejections. The buggy version releases stock after payment and yields
@@ -795,6 +797,8 @@ inputs give an error (2) without a summary.
 Summarization reads the suite, each side's `plan.json` and `mapping.json`
 and the two reports. It checks the plan bytes against the reported digest,
 the embedded document, ordered requests, observed prefixes and verdicts.
+For each run where every case passed, it also checks the action coverage
+totals against the observations. A failed run may lack the final observation.
 It runs no driver. Use trusted artifacts and record driver revisions
 separately. These checks do not authenticate a report or establish
 conformance outside the replayed cases.
