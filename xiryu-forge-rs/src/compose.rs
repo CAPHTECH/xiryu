@@ -9,7 +9,7 @@ pub mod progress;
 mod refinement_conformance;
 mod refinement_impl;
 pub(crate) mod refinement_spec;
-pub(crate) use refinement_impl::refine;
+pub(crate) use refinement_impl::{cached_refine, refine};
 mod xry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
