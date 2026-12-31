@@ -541,6 +541,8 @@ a placeholder. Regenerate after source changes. It requires a unique reset,
 determinism, distinct protocol identifiers and a small enough model for
 the protocol and conformance limits. Unsafe, incomplete and invalid products
 do not produce a suite. Existing output directories are refused.
+For example, `compose` can inspect a map cell such as `idp.revoked[alice]`,
+but the bracketed name cannot be exported as a protocol identifier (exit 2).
 
 The correct driver yields CONFORMS (0) with 12 resets and 24 steps including
 8 rejections. The buggy version releases stock after payment and yields
@@ -736,6 +738,70 @@ NoCommonDifference or a search cutoff such as CommonLimit gives
 INCOMPLETE (3) with no output directory, even if some cases were found.
 Exceeding the plan limits (10,000 cases or 1,000 requests per case) or
 the shared replay budget gives an error (2) before writing the plans.
+
+## Summarize paired replays
+
+Use `test plan summarize DIR OLD_REPORT MODEL_REPORT` to review saved
+results in the order of the generated differences. Keep the full output
+directory from `--cover-differences`. The generator also saves its stdout
+as `DIR/suite.json`. For an older pair, save the original generation JSON
+there if you still have it, or generate and replay a fresh pair.
+
+From a built checkout, compare the two editorial drivers. Both sides
+request approval, publication and reopening. The old driver refuses the
+last request and the new driver accepts it.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-change
+work=$(mktemp -d)
+pair="$work/pair"
+"$x" test plan generate --compose "$d/reopened.json" --against "$d/original.json" \
+  --observe draft --observe site --refusals --cover-differences --out "$pair" || exit $?
+replay() {
+  "$x" conformance --domain protocol "$pair/$1/model.dsl" "$pair/$1/obs.toml" \
+    --plan "$pair/$1/plan.json" --continue-on-violation --cmd "$2" --json-out "$work/$1.json"
+}
+replay old "python3 -B $d/editor.py" || exit $?
+replay model "python3 -B $d/editor.py --reopen-live" || exit $?
+"$x" test plan summarize "$pair" "$work/old.json" "$work/model.json"
+```
+
+Expect GENERATED (0), two CONFORMS replays (0) and a
+`xiryu-compose-summary/v1` report with CONFORMS (0). One case covers
+two differences. Each row of `differences` gives the `case_id`, admitting
+side (`only_in`), expected visible history (`witness`) and both case
+results (`old`, `model`). Here all four case status entries read PASS.
+`counts` counts differences, so it reports two CONFORMS.
+
+To see a mismatch, replay the old driver against the new plan in the
+same shell. The following commands intentionally exit 1.
+
+```sh
+replay model "python3 -B $d/editor.py"
+"$x" test plan summarize "$pair" "$work/old.json" "$work/model.json"
+```
+
+Expect CONFORMANCE_VIOLATED (1) on both rows. Both refer to the same
+`ENABLED_REJECTED` at step 3 on `draft_reopen`. A violation can occur
+before the distinguishing step. The witness describes the model's
+history, even when a driver never reached it. Step 0 means reset.
+
+An invalid projection takes precedence (INVALID_TRACE, 5), followed by a
+violation (1), then INCOMPLETE (3) for an incomplete or unrun case. Only
+two passing cases yield CONFORMS for a difference. Overall coverage can
+still be insufficient (3) when every difference passed. The top-level
+`old` and `model` give the original run statuses. Inconsistent or missing
+inputs give an error (2) without a summary.
+
+Summarization reads the suite, each side's `plan.json` and `mapping.json`
+and the two reports. It checks the plan bytes against the reported digest,
+the embedded document, ordered requests, observed prefixes and verdicts.
+For each run where every case passed, it also checks the action coverage
+totals against the observations. A failed run may lack the final observation.
+It runs no driver. Use trusted artifacts and record driver revisions
+separately. These checks do not authenticate a report or establish
+conformance outside the replayed cases.
 
 ## Review an intentional change
 

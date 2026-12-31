@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 const SCHEMA: &str = "xiryu-compose-plan/v1";
-const SUITE: &str = "xiryu-compose-suite/v1";
+pub(super) const SUITE: &str = "xiryu-compose-suite/v1";
 
 fn stop(schema: &str, code: u8, result: &str, reason: &str) -> Result<(u8, String), ConfErr> {
     let doc = obj(vec![
@@ -174,10 +174,11 @@ pub(in crate::cli) fn generate(
                 })
                 .collect();
             write(&sequences)?;
-            return Ok((
-                0,
-                suite_json(probes, owners, &old, &model, refusals).to_json_string() + "\n",
-            ));
+            let record = suite_json(probes, owners, &old, &model, refusals).to_json_string() + "\n";
+            let path = folder.join("suite.json");
+            std::fs::write(&path, &record)
+                .map_err(|e| ConfErr::msg(format!("cannot write {}: {e}", path.display())))?;
+            return Ok((0, record));
         }
         choose(&owners)
     } else {
@@ -227,7 +228,7 @@ pub(in crate::cli) fn generate(
     Ok((0, result.to_json_string() + "\n"))
 }
 
-fn case_id(i: usize) -> String {
+pub(super) fn case_id(i: usize) -> String {
     format!("product/difference/{}", i + 1)
 }
 

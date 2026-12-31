@@ -1,5 +1,10 @@
 //! `xiryu test plan generate --compose`: a complete deterministic product as a protocol spec with a plan that requests
 //! every action in every reachable state or replays shared distinguishing sequences.
+pub(super) mod summary;
+#[cfg(test)]
+mod summary_conformance;
+pub(super) mod summary_impl;
+mod summary_spec;
 pub(super) mod witness;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

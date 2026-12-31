@@ -3,6 +3,9 @@ lang = "rust"
 [boundary]
 spec_paths = [
   "bodd.toml",
+  "xiryu-forge-rs/src/cli/test_compose/summary_spec.rs",
+  "xiryu-forge-rs/src/cli/test_compose/summary_conformance.rs",
+  "tests/test_composition_summary.py",
   "xiryu-forge-rs/src/conformance/continuation_spec.rs",
   "xiryu-forge-rs/src/conformance/continuation_conformance.rs",
   "tests/test_plan_continue.py",
@@ -87,6 +90,7 @@ spec_paths = [
 
 [volatile]
 impl_paths = [
+  "xiryu-forge-rs/src/cli/test_compose/summary_impl.rs",
   "xiryu-forge-rs/src/conformance/continuation_impl.rs",
   "xiryu-forge-rs/crates/xiryu-decl-ir/src/sym_write_impl.rs",
   "xiryu-forge-rs/crates/xiryu-decl-xry/src/sym_write_impl.rs",
