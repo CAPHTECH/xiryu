@@ -75,3 +75,14 @@ class ApiCandidates(unittest.TestCase):
             exec(suggest([row(symbol)], [], "protocol", {})["items"][0]["python"], ns)
             with self.assertRaises(AssertionError):
                 ns["check"](value)
+
+    def test_empty_extend_probe_has_positive_control(self):
+        # Calling only extend([]) cannot distinguish list.extend from a no-op.
+        class Noop(list):
+            def extend(self, values):
+                pass
+
+        ns = {}
+        exec(suggest([row("Seq.extend")], [], "protocol", {})["items"][0]["python"], ns)
+        with self.assertRaises(AssertionError):
+            ns["check"](Noop([1]))

@@ -79,3 +79,62 @@ class CandidateCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertFalse(proc.stdout)
         self.assertIn("requires --api-coverage", proc.stderr)
+
+    def test_rejected_probe_reuses_planned_steps(self):
+        source = self.root / "driver.py"
+        source.write_text("""def submit(): pass
+def reset(): pass
+def snapshot(): return {"saved": False}
+def step(action):
+    submit()
+    return "rejected", None
+""")
+        args = ["--api-coverage", "--domain", "protocol", "--source", str(source),
+                "--driver", str(source), "--probe-python", sys.executable, "--structure",
+                str(QUEUE/"model.dsl"), str(QUEUE/"obs.toml")]
+        proc = run_xiryu("test", "source", "--suggest-tests", *args)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        doc = json.loads(proc.stdout)
+        item, = doc["test_candidates"]["items"]
+        self.assertEqual(item["status"], "REJECTED_ONLY")
+        case, = doc["test_candidates"]["plan"]["cases"]
+        self.assertEqual(item["case_id"], case["id"])
+        self.assertEqual(case["steps"], doc["probe"]["plan"]["cases"][0]["steps"])
+
+    def test_probe_limit_changes_only_optional_path_search(self):
+        model = self.root / "many.dsl"
+        model.write_text((QUEUE/"model.dsl").read_text().replace("invariant true", "".join(
+            f"action extra{i}: saved => next.saved\n" for i in range(16)) + "invariant true"))
+        source = QUEUE / "queue.py"
+        flags = ["--operation", "Queue.enqueue=submit", "--driver", str(source)]
+        result = self.compare(source, *flags, model=model)
+        self.assertIsNone(result["plan"])
+        self.assertIn("at most 16", result["plan_note"])
+        proc = run_xiryu("test", "source", "--suggest-tests", "--api-coverage", "--domain", "protocol",
+                         "--source", str(source), "--probe-python", sys.executable, "--structure",
+                         *flags, str(model), str(QUEUE/"obs.toml"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("at most 16", proc.stderr)
+        self.assertFalse(proc.stdout)
+
+    def test_all_observed_keeps_success(self):
+        driver = self.root / "driver.py"
+        driver.write_text("""def submit(): pass
+def reset(): pass
+def snapshot(): return {"saved": False}
+def step(action):
+    submit()
+    return "applied", None
+""")
+        model = self.root / "loop.dsl"
+        model.write_text((QUEUE/"model.dsl").read_text().replace(
+            "not saved => next.saved", "true => not next.saved"))
+        args = ["--api-coverage", "--domain", "protocol", "--source", str(driver),
+                "--driver", str(driver), "--probe-python", sys.executable, "--structure",
+                str(model), str(QUEUE/"obs.toml")]
+        before = run_xiryu("test", "source", *args)
+        after = run_xiryu("test", "source", "--suggest-tests", *args)
+        self.assertEqual((before.returncode, after.returncode), (0, 0), after.stderr)
+        doc = json.loads(after.stdout)
+        self.assertEqual(doc.pop("test_candidates"), {"items": [], "plan": None, "plan_note": None})
+        self.assertEqual(doc, json.loads(before.stdout))

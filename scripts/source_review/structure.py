@@ -83,22 +83,26 @@ def python_inputs(args, operations):
     return symbols
 
 
+class ProbeLimit(ValueError):
+    """A valid model can be outside the reach of the bounded probe."""
+
+
 def paths_for(model, audit):
     """One reachable prefix per enabled action and per jointly executable law."""
     names = model.roles
     if len(names) > 16 or any(role != "input" for role in model.roles.values()):
-        raise ValueError("probes require at most 16 input actions and no environment actions")
+        raise ProbeLimit("probes require at most 16 input actions and no environment actions")
     if not model.explore():
-        raise ValueError("probe model exceeds 1024 state assignments")
+        raise ProbeLimit("probe model exceeds 1024 state assignments")
     queue = [(s, ()) for s in model.initial]
     if len(queue) != 1:
-        raise ValueError("probes require one initial state")
+        raise ProbeLimit("probes require one initial state")
     seen = set(model.initial)
     paths, laws = {}, {}
 
     def add(path):
         if len(path) > native.MAX_DEPTH or len(paths) >= native.MAX_CASES:
-            raise ValueError("probe paths exceed plan limits")
+            raise ProbeLimit("probe paths exceed plan limits")
         return paths.setdefault(path, len(paths))
 
     targets = [(a, a) for a in audit["repeatable"]] + audit["commuting"]
@@ -109,7 +113,7 @@ def paths_for(model, audit):
         enabled = {}
         for label, successors in model.next[state].items():
             if len(successors) > 1:
-                raise ValueError("probes require deterministic actions")
+                raise ProbeLimit("probes require deterministic actions")
             if not successors:
                 continue
             nxt = enabled[label] = successors[0]
@@ -129,7 +133,7 @@ def paths_for(model, audit):
             right = prefix + ((a, a) if a == b else (b, a))
             laws[a, b] = (add(left), add(right))
     if not paths:
-        raise ValueError("no executable probes")
+        raise ProbeLimit("no executable probes")
     return list(paths), laws, [pair for pair in targets if pair not in laws]
 
 

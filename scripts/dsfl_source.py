@@ -145,7 +145,30 @@ def api_review(args):
         report["result"] = "REVIEW_REQUIRED"
     else:
         report["result"] = "CALLS_OBSERVED"
+    if args.suggest_tests:
+        report["test_candidates"] = test_candidates(report, model, args.domain)
     return report
+
+
+def test_candidates(report, model, domain):
+    """Reuse probe inputs if present. Generating suggestions never starts a driver."""
+    from source_review import api_candidates, structure
+
+    operations = report["operations"]
+    paths, note = [], None
+    if "probe" in report:
+        paths = [[step["action"] for step in case["steps"]]
+                 for case in report["probe"]["plan"]["cases"]]
+    elif any(op["action"] is not None for op in operations):
+        try:
+            paths, _, _ = structure.paths_for(model, {"repeatable": [], "commuting": []})
+        except structure.ProbeLimit as exc:
+            note = str(exc)
+    result = api_candidates.suggest(operations, paths, domain, model.inputs)
+    if not note and any(i["action"] and not i["case_id"] for i in result["items"]):
+        note = "No enabled path found for the bound operations without a case."
+    result["plan_note"] = note
+    return result
 
 
 def source_options(p):
@@ -167,6 +190,8 @@ def main():
     p.add_argument("--api-coverage", action="store_true",
                    help="compare public Python candidates with actions and sampled calls; "
                         "--operation SYMBOL=ACTION binds without filtering")
+    p.add_argument("--suggest-tests", action="store_true",
+                   help="add review-only test candidates and reachable replay cases to --api-coverage")
     p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")
     p.add_argument("--probe-python", metavar="PYTHON", help="execute a trusted Python driver twice with --structure")
     p.add_argument("--watch-sequence", metavar="GLOBAL", help="also compare a JSON sequence in the driver")
@@ -184,6 +209,8 @@ def main():
     p.add_argument("--project", type=Path, help="copy a trusted Python project for unit sampling or mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
     args = p.parse_args()
+    if args.suggest_tests and not args.api_coverage:
+        p.error("--suggest-tests requires --api-coverage")
     if args.probe_python and not args.structure or args.watch_sequence and not args.probe_python:
         p.error("--probe-python requires --structure, --watch-sequence requires --probe-python")
     if args.propose and (not args.probe_python or args.domain != "protocol") or args.req and not args.propose:
