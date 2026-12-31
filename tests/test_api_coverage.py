@@ -68,3 +68,18 @@ class _Private:
         self.assertEqual(rows["send"]["action"], "send")
         self.assertEqual(rows["send"]["lines"], [1])
         self.assertEqual(rows["helper"]["action"], None)
+
+    def test_inherited_operator_was_already_available_in_m25_parent(self):
+        # Q4. Parent inherits dict.__ior__ in Python 3.9+. C methods have no
+        # Python entry frame. A matching action cannot change that.
+        symbols = api.inventory("class SortedDict(dict):\n    def pop(self): ...\n")
+        self.assertEqual(symbols["SortedDict.__ior__"], [])
+        self.assertEqual(symbols["SortedDict.pop"], [2])
+        bindings = api.bind(symbols, {"merge": "input"}, ["SortedDict.__ior__=merge"])
+        report = api.summarize(symbols, bindings,
+                               [[{}, dict(action="merge", outcome="applied", calls={})]])
+        rows = {row["symbol"]: row for row in report["operations"]}
+        self.assertEqual(rows["SortedDict.__ior__"]["status"], "NOT_MEASURED")
+        self.assertEqual(rows["SortedDict.__ior__"]["origin"], "builtin_candidate")
+        self.assertEqual(rows["SortedDict.pop"]["origin"], "source")
+        self.assertEqual(rows["SortedDict.get"]["status"], "UNMODELED")
