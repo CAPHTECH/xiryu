@@ -19,7 +19,7 @@ class ApiCoverageCli(unittest.TestCase):
         self.model = EXAMPLE / "model.dsl"
         self.source = Path(tmp.name) / "client.py"
 
-    def scan(self, *args, code=3, source=None):
+    def scan(self, *args, code=3, source=None, result=None):
         proc = run_xiryu("test", "source", "--api-coverage", "--domain", "protocol",
                          "--source", str(source or self.source), *args,
                          str(self.model), str(EXAMPLE / "obs.toml"))
@@ -30,7 +30,7 @@ class ApiCoverageCli(unittest.TestCase):
             return
         doc = json.loads(proc.stdout)
         self.assertEqual(doc["schema"], "xiryu-api-coverage/v1")
-        self.assertEqual(doc["result"], "COVERAGE_INSUFFICIENT" if code else "CALLS_OBSERVED")
+        self.assertEqual(doc["result"], result or ("COVERAGE_INSUFFICIENT" if code else "CALLS_OBSERVED"))
         return {op["symbol"]: op for op in doc["operations"]}
 
     def test_static_never_imports_and_keeps_alias_siblings(self):
@@ -76,6 +76,19 @@ def snapshot(): return {{"saved": False}}
                 rows = self.scan("--structure", "--probe-python", sys.executable,
                                  "--driver", str(self.source), code=0 if status == "OBSERVED" else 3)
                 self.assertEqual(rows["submit"]["status"], status)
+
+    def test_all_called_does_not_clear_structural_failure(self):
+        # One-way submit leaves no next action. Preserve strict audit feedback.
+        self.source.write_text("""def submit(): pass
+def reset(): pass
+def step(action):
+    submit()
+    return "applied", None
+def snapshot(): return {"saved": True}
+""")
+        rows = self.scan("--structure", "--probe-python", sys.executable,
+                         "--driver", str(self.source), result="REVIEW_REQUIRED")
+        self.assertEqual(rows["submit"]["status"], "OBSERVED")
 
     def test_errors_before_driver_start(self):
         marker = self.source.with_suffix(".started")
