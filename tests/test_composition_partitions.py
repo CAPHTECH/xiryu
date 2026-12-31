@@ -66,6 +66,11 @@ class PartitionReuse(unittest.TestCase):
         cold = self.completed([], "--max-tuples", 13)
         self.assertEqual(cold["round_states"], [4])
         self.assertEqual(cold["result"], "VIOLATION")
+        # Q9. The completed attempt needed no extra splits. A later run
+        # with room for the discarded partition must still start fresh.
+        self.assertEqual(json.loads(self.cache.read_text())["entries"], {})
+        again = self.completed([], "--max-tuples", 14)
+        self.assertEqual(again["round_states"], [4])
 
     def test_new_rule_and_bad_cache_are_not_evidence(self):
         self.completed([])

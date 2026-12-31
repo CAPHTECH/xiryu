@@ -45,7 +45,9 @@
 //! [Q9] CLI --strategy refine-cached follows the eligibility of explicit
 //! refine, conflicts with --incremental, and alone can access this cache.
 //! Only a completed SAFE or VIOLATION may replace it. Read failures miss,
-//! write failures warn without changing the verdict. On completion emit
+//! write failures warn without changing the verdict. The replacement contains
+//! only the completed attempt's extra splits, even when that set is empty.
+//! On completion emit
 //! xiryu-compose-refinement-cached/v1 (refinement fields plus reused).
 //! Full fallback leaves the cache alone and retains xiryu-compose/v1.
 use super::Trace;

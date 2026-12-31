@@ -149,6 +149,7 @@ cp research/composition-abstraction/approved.json "$m"
 cp research/composition-abstraction/pending.json "$m"
 "$x" compose --strategy refine-cached --json --max-tuples 14 "$m" # VIOLATION (1), [6]
 "$x" compose --strategy refine-cached --json --max-tuples 13 "$m" # VIOLATION (1), [4]
+"$x" compose --strategy refine-cached --json --max-tuples 14 "$m" # VIOLATION (1), [4]
 ```
 
 On completion, `xiryu-compose-refinement-cached/v1` adds `reused` to
@@ -161,8 +162,10 @@ on the **current** model. Read `violations.live_draft` for the three actions.
 
 If the saved partitions prevent completion, the checker retries fresh
 refinement before falling back to full search. At 13 tuples the fresh
-attempt succeeds with `reused: []`. Counts and splits describe only the
-completed attempt. Each search gets the original limits. Extra attempts
+attempt succeeds with `reused: []`. It needs no extra splits, so its empty
+snapshot replaces the draft partition. Raising the limit back to 14 starts
+fresh. Alternating policies can lose useful splits this way. Counts and splits
+describe only the completed attempt. Each search gets the original limits. Extra attempts
 can increase total cost. A hit does not guarantee a speedup.
 
 Only this strategy reads or replaces
