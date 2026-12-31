@@ -6,11 +6,11 @@ use std::rc::Rc;
 
 // Borrow the full private tuple from the report, even for identical public views.
 type State<'a> = &'a [usize];
-type States<'a> = BTreeSet<State<'a>>;
+pub(super) type States<'a> = BTreeSet<State<'a>>;
 type Pair<'a> = Rc<(States<'a>, States<'a>)>;
 
 #[derive(Default)]
-struct Graph<'a> {
+pub(super) struct Graph<'a> {
     starts: Vec<(Frame, State<'a>)>,
     visible: BTreeMap<State<'a>, Vec<(Frame, State<'a>)>>,
     silent: BTreeMap<State<'a>, Vec<State<'a>>>,
@@ -18,7 +18,11 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn project(report: &'a Report, owners: &BTreeSet<String>, groups: &[Vec<String>]) -> Self {
+    pub(super) fn project(
+        report: &'a Report,
+        owners: &BTreeSet<String>,
+        groups: &[Vec<String>],
+    ) -> Self {
         let selected = |name: &str| {
             name.split_once('.')
                 .is_some_and(|(owner, _)| owners.contains(owner))
@@ -80,7 +84,7 @@ impl<'a> Graph<'a> {
         graph
     }
 
-    fn close(&self, mut states: States<'a>) -> States<'a> {
+    pub(super) fn close(&self, mut states: States<'a>) -> States<'a> {
         let mut todo: Vec<_> = states.iter().copied().collect();
         while let Some(state) = todo.pop() {
             if let Some(edges) = self.silent.get(state) {
@@ -94,7 +98,10 @@ impl<'a> Graph<'a> {
         states
     }
 
-    fn moves(&self, from: Option<(&States<'a>, &Frame)>) -> BTreeMap<Cow<'_, Frame>, States<'a>> {
+    pub(super) fn moves(
+        &self,
+        from: Option<(&States<'a>, &Frame)>,
+    ) -> BTreeMap<Cow<'_, Frame>, States<'a>> {
         let mut moves = BTreeMap::new();
         let edges = from
             .map(|(states, _)| states)
