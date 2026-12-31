@@ -26,7 +26,30 @@
 //! Some replaces the report, using the explicit refinement output. None
 //! keeps the original full report, including partial violations. Propagate
 //! errors. Never retry DepthLimit or --incremental. No cache access.
+//!
+//! #498. cached_refine(model, limits, old) is pure. Only the host reads or
+//! replaces .xiryu-cache/<manifest basename>.partitions.json.
+//! [Q7] Rebuild the model's plan, starts and forbidden partition every run.
+//! A private xiryu-compose-partitions/v1 cache contains only schema and
+//! entries keyed by owner. Each entry contains a key (fingerprint of engine
+//! version and the whole local Domain) and blocks (one dense nonnegative
+//! integer per private state). Store only owners refined beyond Q1. Missing,
+//! malformed, stale or non-refining entries are misses for that owner.
+//! A hit must strictly refine Q1: no block can merge different current
+//! forbidden truths. Never assume a prior guard, reachability or verdict.
+//! [Q8] Recompute Q1-Q4 on the current model using accepted blocks as the
+//! starting partition. If this attempt returns None, retry without hints
+//! before full fallback. Pass the original limits to each search. Propagate
+//! errors. Report only the completed attempt, including its reused owners
+//! in model order and its fresh rounds, splits and replayed violations.
+//! [Q9] CLI --strategy refine-cached follows the eligibility of explicit
+//! refine, conflicts with --incremental, and alone can access this cache.
+//! Only a completed SAFE or VIOLATION may replace it. Read failures miss,
+//! write failures warn without changing the verdict. On completion emit
+//! xiryu-compose-refinement-cached/v1 (refinement fields plus reused).
+//! Full fallback leaves the cache alone and retains xiryu-compose/v1.
 use super::Trace;
+use crate::json::Json;
 use std::collections::BTreeMap;
 
 #[derive(Debug)]
@@ -47,4 +70,11 @@ pub(crate) struct Refinement {
     pub splits: Vec<Split>,
     /// One replayed concrete trace for each violated rule. Empty means SAFE.
     pub violations: BTreeMap<String, Trace>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CachedRefinement {
+    pub report: Refinement,
+    pub reused: Vec<String>,
+    pub cache: Json,
 }

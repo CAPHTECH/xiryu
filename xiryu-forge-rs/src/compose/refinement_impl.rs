@@ -1,6 +1,14 @@
 use super::*;
 use refinement_spec::{Refinement, Split};
 
+pub(crate) fn cached_refine(
+    _model: &Product,
+    _limits: Limits,
+    _old: Option<&crate::json::Json>,
+) -> Result<Option<refinement_spec::CachedRefinement>, String> {
+    todo!("ASSUMPTION_NEEDED: [Q7-Q8] reuse validated local partitions")
+}
+
 type Atom = (String, Value);
 
 // The validated owner has no dots, but a column name may have several.

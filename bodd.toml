@@ -16,6 +16,7 @@ spec_paths = [
   "xiryu-forge-rs/src/compose/refinement_spec.rs",
   "xiryu-forge-rs/src/compose/refinement_conformance.rs",
   "tests/test_composition_refinement.py",
+  "tests/test_composition_partitions.py",
   "xiryu-forge-rs/src/compose/contracts/strategy_spec.rs",
   "xiryu-forge-rs/src/compose/contracts/incremental_spec.rs",
   "xiryu-forge-rs/src/compose/contracts/incremental_conformance.rs",
