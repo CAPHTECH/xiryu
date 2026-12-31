@@ -231,18 +231,25 @@ pub(crate) const COMPOSE: Cmd = cmd(
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
 require, forbid and external. Full search observes all state variables.
-  --strategy MODE full (default), auto or refine. For one model without external
-                  actions or --graph, auto tries projections for required actions
-                  with no forbidden patterns. With forbidden patterns, refine
-                  checks an abstraction and splits states on spurious paths.
-                  Both fall back to full search. Limits apply per search.
-  --incremental   Implies auto and conflicts with full and refine. Replay cached
-                  witnesses from .xiryu-cache beside MODEL and search on misses.
+  --strategy MODE full (default), auto or refine. Comparisons, external actions
+                  and --graph always use full.
+                  Without forbidden patterns, auto tries projections for required
+                  actions and falls back to full. With forbidden patterns, auto
+                  runs full first and retries with refine only on TupleLimit.
+                  An inconclusive retry keeps the original full report.
+                  Explicit refine tries abstraction first for forbidden patterns,
+                  splitting states on spurious paths. It falls back to full.
+                  Limits apply per search. Each split restarts the search, so
+                  repeated splits can increase total runtime.
+  --incremental   Implies auto without the refinement retry. Conflicts with full
+                  and refine. Replay cached witnesses from .xiryu-cache beside
+                  MODEL and search on misses.
   --depth N       Maximum actions per path (default 32)
   --max-tuples N  Candidate tuples per search (default 10000)
-  --json          Emit xiryu-compose/v1 for full search. Refinement results use
-                  xiryu-compose-refinement/v1 with round counts, splits and
-                  concrete violation traces. Reduced reachability SAFE results use
+  --json          Emit xiryu-compose/v1 for full search. A conclusive refinement
+                  (explicit or via auto) uses xiryu-compose-refinement/v1 with
+                  round counts, splits and concrete violation traces.
+                  Reduced reachability SAFE results use
                   xiryu-compose-reachability/v1 or xiryu-compose-incremental/v1
                   with --incremental (checked_states counts fresh searches only).
   --graph         Export the reachable graph for one SAFE model with --json

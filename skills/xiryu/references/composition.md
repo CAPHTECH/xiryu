@@ -51,14 +51,40 @@ these projections, including repeated work when they overlap. The complete
 product here has 4,096 reachable states. Depth and tuple limits apply to
 each search separately, including a fresh full search on fallback.
 
-The default `full` strategy returns `xiryu-compose/v1`. Auto also uses this
-full search for comparisons, graph export, external operations, models without
-required actions, forbidden patterns (including imported rules), or a projection
-covering all components. A later fallback can discard work already done on
-smaller projections. Auto can cost more than full search.
-A blocked or unfinished projection likewise falls back. With `auto`, only full
-search can return BLOCKED, VIOLATION or INCOMPLETE. Invalid inputs still exit 2.
-Use `full` for consumers that expect the product schema or need its counts.
+The default `full` strategy returns `xiryu-compose/v1`. Use it for consumers
+that expect this schema or need concrete state counts. Comparisons, graph
+export and external operations always use full search. Without forbidden
+patterns, auto falls back to full search if no action is required, a
+projection covers all components, or a projection is blocked or unfinished.
+Auto can cost more than full search. Invalid inputs still exit 2.
+
+## Retry a tuple limit automatically
+
+For a single model with forbidden patterns (including imported rules),
+`--strategy auto` starts with full search. If that search reaches
+`TupleLimit`, auto tries [refinement](#refine-abstract-counterexamples)
+with the same limits. This retry excludes comparisons, graph export,
+external operations and `--incremental`. A depth cutoff alone never triggers it.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=research/composition-abstraction
+"$x" compose --strategy full --json --max-tuples 14 "$d/approved.json"  # INCOMPLETE (3)
+"$x" compose --strategy auto --json --max-tuples 14 "$d/approved.json"  # SAFE (0)
+"$x" compose --strategy auto --json --max-tuples 14 "$d/pending.json"   # VIOLATION (1)
+"$x" compose --strategy auto --json --max-tuples 10 "$d/pending.json"   # INCOMPLETE (3)
+```
+
+Read `schema` before interpreting the result. A completed retry returns
+`xiryu-compose-refinement/v1`. Its `round_states` counts only abstract
+searches. The first full search still costs time and memory. If refinement
+cannot finish or cannot establish all required actions, auto keeps the
+original `xiryu-compose/v1` report, including any partial violation traces.
+The verdict stays INCOMPLETE (3). A retry error instead exits 2.
+Each split starts another search with its own budget, so `--max-tuples`
+does not cap total work. When you expect the concrete search to run out
+of tuples, use `--strategy refine` to try the abstraction first. It took
+less time and memory in both [expanded publication examples](../../../research/composition-strategies/README.md).
 
 ## Refine abstract counterexamples
 
@@ -105,7 +131,8 @@ can cost more than full search. Invalid inputs still exit 2.
 ## Reuse required action paths
 
 Use `--incremental` for repeated required-action checks in a trusted working
-directory. It enables `--strategy auto`. Any explicit `--strategy full` or `--strategy refine`
+directory. It enables the projection checks of `--strategy auto` and keeps
+full search for forbidden patterns. Any explicit `--strategy full` or `--strategy refine`
 conflicts with `--incremental` (exit 2), even if followed by another strategy.
 Without `--incremental`, compose leaves the cache alone.
 
@@ -139,8 +166,8 @@ counts operations across both lists, 24 before the edit and 23 after it.
 Each owner needs matching projected states, transitions, initial conditions,
 required actions, guard and synchronization dependencies, limits and version.
 Every required action must occur on a valid replay in the current projection.
-An invalid or missing entry triggers a new search. The same fallback rules as
-auto apply, including the full `xiryu-compose/v1` output. A hit establishes
+An invalid or missing entry triggers a new search. If projection fails, read
+the full `xiryu-compose/v1` report. A hit establishes
 reachability only. It does not reproduce a full graph, attest to historical
 search costs or guarantee a speedup.
 
