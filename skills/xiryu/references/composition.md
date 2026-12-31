@@ -184,11 +184,79 @@ patterns use full search without accessing this file. On full fallback
 read `xiryu-compose/v1`. Use `--strategy refine` for ordinary refinement
 without a cache.
 
+## Recheck affected requirements
+
+Use `compose --strategy impact` in a trusted working directory when a model
+has forbidden patterns and some components can change independently. Each
+rule starts with the owners it observes (plus its declared owner for a
+guarantee or assumption). Each required action starts with its owner.
+Include guard dependencies and synchronization partners transitively.
+Requirements with identical owner sets share a search.
+
+Try adding an independent log to checkout. Then require a second log action
+and finally remove the guard that protects paid orders.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=$(mktemp -d)
+cp examples/composition/{stock.xry,payment.xry,checkout.json} "$d/"
+m="$d/checkout.json"
+python3 - "$m" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+doc = json.loads(p.read_text())
+doc["components"]["log"] = "stock.xry"
+doc["require"].append("log.reserve")
+p.write_text(json.dumps(doc))
+PY
+"$x" compose --strategy impact --json "$m"  # SAFE (0), 5 checked, 0 validated
+"$x" compose --strategy impact --json "$m"  # SAFE (0), 0 checked, 5 validated
+python3 - "$m" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+doc = json.loads(p.read_text())
+doc["require"].append("log.release")
+p.write_text(json.dumps(doc))
+PY
+"$x" compose --strategy impact --json "$m"  # SAFE (0), 2 checked, 3 validated
+python3 - "$m" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+doc = json.loads(p.read_text())
+del doc["guards"]["stock.release"]
+p.write_text(json.dumps(doc))
+PY
+"$x" compose --strategy impact --json "$m"  # VIOLATION (1), full search
+```
+
+In `xiryu-compose-impact/v1`, SAFE (0) establishes all current forbidden
+patterns are avoided and every required action can occur. Inspect `checked`
+for fresh searches and `reused` for revalidated scopes. Both list `owners`,
+`rules`, `required` and `states`. The totals `checked_states` and
+`validated_states` count overlapping scopes separately. Here only the two
+log states need a fresh search after adding `log.release`. Removing the guard
+produces the full witness `stock.reserve → payment.charge → stock.release`.
+
+Only reduced SAFE can update `.xiryu-cache/<MODEL basename>.impact.json`
+beside the model. The CLI checks every component has a feasible start.
+For matching projected models, engine version and limits, it checks saved
+states and distances against current starts, every enabled transition,
+safety and required actions. Missing or invalid entries trigger fresh
+searches. A write failure warns. Each scope gets the specified search limits.
+Even a cache hit visits states and edges, so elapsed time may increase.
+
+If any scope covers the entire product, a forbidden pattern is empty or a
+scope fails to establish SAFE, read the ordinary full result
+(`xiryu-compose/v1`). Comparisons, graph export, external actions and models
+without forbidden patterns also use full search. Use `compose OLD MODEL`
+to compare versions. Impact checks only current requirements and cannot
+establish preservation of deleted rules or implementation conformance.
+
 ## Reuse required action paths
 
 Use `--incremental` for repeated required-action checks in a trusted working
 directory. It enables the projection checks of `--strategy auto` and keeps
-full search for forbidden patterns. Explicit `full`, `refine` and `refine-cached`
+full search for forbidden patterns. Explicit `full`, `impact`, `refine` and `refine-cached`
 conflict with `--incremental` (exit 2), even if followed by another strategy.
 Only `--incremental` accesses the required-action cache.
 

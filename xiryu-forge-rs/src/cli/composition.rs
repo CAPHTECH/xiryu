@@ -1,8 +1,9 @@
 //! Product graphs with full state observations and required action reachability.
 mod manifest;
 use super::{help_scan, split_flag, take_opt_val, CliErr, ExitCode, Json, Path};
+use crate::compose::contracts::impact_spec::{Impact, Scope};
 use crate::compose::contracts::strategy_spec::{Reduction, Strategy};
-use crate::compose::contracts::{incremental, reduce};
+use crate::compose::contracts::{impact, incremental, reduce};
 use crate::compose::import_impl::DefaultComposeImportPolicy;
 use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::refinement_spec::Refinement;
@@ -516,6 +517,47 @@ fn incremental_output(
     )))
 }
 
+fn impact_output(report: Impact, json: bool) -> String {
+    let summarize = |scopes: &[Scope]| {
+        let states = scopes.iter().map(|scope| scope.states).sum::<usize>();
+        let entries = scopes
+            .iter()
+            .map(|scope| {
+                obj([
+                    ("owners", strings(&scope.owners)),
+                    ("rules", strings(&scope.rules)),
+                    ("required", strings(&scope.required)),
+                    ("states", Json::Int(scope.states as i64)),
+                ])
+            })
+            .collect();
+        (states, Json::Array(entries))
+    };
+    let (checked_states, checked) = summarize(&report.checked);
+    let (validated_states, reused) = summarize(&report.reused);
+    if json {
+        let doc = obj([
+            ("schema", Json::Str("xiryu-compose-impact/v1".into())),
+            ("result", Json::Str("SAFE".into())),
+            ("exit_code", Json::Int(0)),
+            ("checked_states", Json::Int(checked_states as i64)),
+            ("validated_states", Json::Int(validated_states as i64)),
+            ("checked", checked),
+            ("reused", reused),
+        ]);
+        doc.to_json_string() + "\n"
+    } else {
+        format!(
+            "Checked scopes ({checked_states} states): {}\n\
+             Reused scopes ({validated_states} states validated): {}\n\
+             [xiryu] Result: SAFE\n\
+             [xiryu] Scope: product safety and required action reachability (impact)\n",
+            checked.to_json_string(),
+            reused.to_json_string()
+        )
+    }
+}
+
 fn refinement_output(
     model: &Product,
     columns: &Columns,
@@ -597,6 +639,7 @@ enum Mode {
     Full,
     Auto,
     Incremental,
+    Impact,
     Refine,
     RefineCached,
 }
@@ -634,6 +677,16 @@ fn evaluate(
     if can_reduce {
         let (model, columns, _) = &after;
         let output = match mode {
+            Mode::Impact if !model.rules.is_empty() => {
+                let (path, cache) = read_cache(Path::new(candidate), ".impact.json");
+                let run = impact(model, limits, cache.as_ref()).map_err(error)?;
+                run.map(|report| {
+                    if cache.as_ref() != Some(&report.cache) {
+                        write_cache(&path, &report.cache);
+                    }
+                    impact_output(report, json)
+                })
+            }
             Mode::Refine if !model.rules.is_empty() => {
                 if let Some(report) = refine(model, limits).map_err(error)? {
                     return refinement_output(model, columns, report, json, None);
@@ -658,7 +711,7 @@ fn evaluate(
             Mode::Auto | Mode::Incremental => reduce(model, limits)
                 .map_err(error)?
                 .map(|r| reduced_output(r, json, None)),
-            Mode::Full | Mode::Refine | Mode::RefineCached => None,
+            Mode::Full | Mode::Impact | Mode::Refine | Mode::RefineCached => None,
         };
         if let Some(text) = output {
             return Ok((0, text));
@@ -755,11 +808,12 @@ pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
                 mode = match strategy {
                     "full" => Mode::Full,
                     "auto" => Mode::Auto,
+                    "impact" => Mode::Impact,
                     "refine" => Mode::Refine,
                     "refine-cached" => Mode::RefineCached,
                     _ => {
                         return Err(CliErr::msg(
-                            "--strategy: expected full, auto, refine or refine-cached",
+                            "--strategy: expected full, auto, impact, refine or refine-cached",
                         ))
                     }
                 };

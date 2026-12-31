@@ -375,19 +375,7 @@ impl Product {
             let current = current.clone();
             expanded.insert(current.state.clone());
             for (keys, group) in plan {
-                let choices: Vec<Vec<_>> = group
-                    .iter()
-                    .map(|&(j, a)| {
-                        if !matches(&current.observations, &a.guard) {
-                            return vec![];
-                        }
-                        a.edges
-                            .iter()
-                            .filter_map(|&(from, to)| (from == current.state[j]).then_some(to))
-                            .collect()
-                    })
-                    .collect();
-                for targets in tuples(choices) {
+                for next in successors(&current, group) {
                     if at_bound {
                         report.status = Status::DepthLimit;
                         break;
@@ -397,10 +385,6 @@ impl Product {
                         return report;
                     }
                     remaining -= 1;
-                    let mut next = current.state.clone();
-                    for ((j, _), target) in group.iter().zip(targets) {
-                        next[*j] = target;
-                    }
                     for name in keys {
                         required.remove(name);
                     }
@@ -422,6 +406,31 @@ impl Product {
                 .all(|path| path.last().unwrap().violations.is_empty());
         report
     }
+}
+
+fn successors<'a>(
+    current: &'a Step,
+    group: &'a Group<'a>,
+) -> impl Iterator<Item = Vec<usize>> + 'a {
+    let choices: Vec<Vec<_>> = group
+        .iter()
+        .map(|&(j, a)| {
+            if !matches(&current.observations, &a.guard) {
+                return vec![];
+            }
+            a.edges
+                .iter()
+                .filter_map(|&(from, to)| (from == current.state[j]).then_some(to))
+                .collect()
+        })
+        .collect();
+    tuples(choices).map(move |targets| {
+        let mut next = current.state.clone();
+        for ((j, _), target) in group.iter().zip(targets) {
+            next[*j] = target;
+        }
+        next
+    })
 }
 
 // Iterate one combination at a time so the budget applies before product allocation.
