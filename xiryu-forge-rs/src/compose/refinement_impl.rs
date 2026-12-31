@@ -1,12 +1,73 @@
 use super::*;
-use refinement_spec::{Refinement, Split};
+use crate::json::Json;
+use crate::sha256::sha256_hex;
+use refinement_spec::{CachedRefinement, Refinement, Split};
+
+const SCHEMA: &str = "xiryu-compose-partitions/v1";
 
 pub(crate) fn cached_refine(
-    _model: &Product,
-    _limits: Limits,
-    _old: Option<&crate::json::Json>,
-) -> Result<Option<refinement_spec::CachedRefinement>, String> {
-    todo!("ASSUMPTION_NEEDED: [Q7-Q8] reuse validated local partitions")
+    model: &Product,
+    limits: Limits,
+    old: Option<&Json>,
+) -> Result<Option<CachedRefinement>, String> {
+    let plan = model.plan()?;
+    if model.rules.is_empty() {
+        return Ok(None);
+    }
+    let previous = old
+        .filter(|cache| cache.get("schema").and_then(Json::as_str) == Some(SCHEMA))
+        .and_then(|cache| cache.get("entries"));
+    let mut parts = initial_parts(model);
+    let mut owners = Vec::new();
+    let mut reused = Vec::new();
+    for part in &mut parts {
+        let domain = part.domain;
+        let version = env!("CARGO_PKG_VERSION");
+        let key = sha256_hex(format!("{SCHEMA}/{version}/{domain:?}").as_bytes());
+        let initial_count = part.count;
+        let hint = previous
+            .and_then(|entries| entries.get(&domain.name))
+            .filter(|entry| entry.get("key").and_then(Json::as_str) == Some(key.as_str()))
+            .and_then(|entry| entry.get("blocks"))
+            .and_then(Json::as_array);
+        if hint.and_then(|blocks| part.reuse(blocks)).is_some() {
+            reused.push(domain.name.clone());
+        }
+        owners.push((initial_count, key));
+    }
+    let mut result = run(model, &plan, limits, &mut parts)?;
+    if result.is_none() && !reused.is_empty() {
+        // A finer starting partition can exceed a limit that Q1 would meet.
+        reused.clear();
+        parts = initial_parts(model);
+        result = run(model, &plan, limits, &mut parts)?;
+    }
+    let Some(report) = result else {
+        return Ok(None);
+    };
+    let mut entries = Vec::new();
+    for (part, (initial_count, key)) in parts.into_iter().zip(owners) {
+        if part.count > initial_count {
+            let blocks = part
+                .block
+                .into_iter()
+                .map(|b| Json::Int(b as i64))
+                .collect();
+            let entry = Json::Object(vec![
+                ("key".into(), Json::Str(key)),
+                ("blocks".into(), Json::Array(blocks)),
+            ]);
+            entries.push((part.domain.name.clone(), entry));
+        }
+    }
+    Ok(Some(CachedRefinement {
+        report,
+        reused,
+        cache: Json::Object(vec![
+            ("schema".into(), Json::Str(SCHEMA.into())),
+            ("entries".into(), Json::Object(entries)),
+        ]),
+    }))
 }
 
 type Atom = (String, Value);
@@ -56,6 +117,32 @@ impl<'a> Partition<'a> {
             block,
             count: ids.len(),
         }
+    }
+
+    // Each hinted block must have a single parent in the current Q1 partition.
+    // Validate the whole vector before replacing any of that partition.
+    fn reuse(&mut self, blocks: &[Json]) -> Option<()> {
+        if blocks.len() != self.block.len() {
+            return None;
+        }
+        let mut parents = vec![None; blocks.len()];
+        let mut block = Vec::with_capacity(blocks.len());
+        let mut count = 0;
+        for (label, &parent) in blocks.iter().zip(&self.block) {
+            let id = usize::try_from(label.as_i64()?).ok()?;
+            match parents.get_mut(id)?.replace(parent) {
+                None => count += 1,
+                Some(old) if old != parent => return None,
+                Some(_) => {}
+            }
+            block.push(id);
+        }
+        if count <= self.count || parents[..count].contains(&None) {
+            return None;
+        }
+        self.block = block;
+        self.count = count;
+        Some(())
     }
 
     fn split(&mut self, source: usize, test: impl Fn(usize) -> bool) -> Result<(), String> {
@@ -257,15 +344,27 @@ pub(crate) fn refine(model: &Product, limits: Limits) -> Result<Option<Refinemen
     if model.rules.is_empty() {
         return Ok(None);
     }
-    let mut parts: Vec<_> = model
+    run(model, &plan, limits, &mut initial_parts(model))
+}
+
+fn initial_parts(model: &Product) -> Vec<Partition<'_>> {
+    model
         .domains
         .iter()
         .map(|d| Partition::new(d, model))
-        .collect();
+        .collect()
+}
+
+fn run(
+    model: &Product,
+    plan: &Plan<'_>,
+    limits: Limits,
+    parts: &mut [Partition<'_>],
+) -> Result<Option<Refinement>, String> {
     let mut round_states = vec![];
     let mut splits = vec![];
     'round: loop {
-        let report = quotient(model, &parts).graph_report(limits)?;
+        let report = quotient(model, parts).graph_report(limits)?;
         if report.status != Status::Complete {
             return Ok(None);
         }
@@ -292,7 +391,7 @@ pub(crate) fn refine(model: &Product, limits: Limits) -> Result<Option<Refinemen
                         .map(|name| format!("require:{name}"))
                 });
             let Some(target) = target else { continue };
-            match concretize(model, &plan, &mut parts, path, target)? {
+            match concretize(model, plan, parts, path, target)? {
                 Candidate::Spurious(split) => {
                     splits.push(split);
                     continue 'round;
