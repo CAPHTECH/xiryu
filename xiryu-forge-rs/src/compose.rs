@@ -4,6 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod contracts;
 pub mod import_impl;
 pub mod import_spec;
+#[cfg(test)]
+mod observation_conformance;
+mod observation_impl;
+pub(crate) mod observation_spec;
+pub(crate) use observation_impl::compare_observed;
 pub mod progress;
 #[cfg(test)]
 mod recheck_conformance;
