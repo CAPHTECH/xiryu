@@ -139,6 +139,7 @@ impl Product {
         }
         m.renew();
         let mut search = MAX_CHECKS;
+        let multiple = sequences.is_some_and(|cases| cases.len() > 1);
         let mut advance = |s: &Vec<u32>, a: usize, cost: u64, i: usize| {
             let act = acts[a];
             let name = &self.actions[a].0;
@@ -160,6 +161,10 @@ impl Product {
                 Err(e) => {
                     let e: crate::conformance::Stop = e;
                     let (ConfErr::Limit(_, why) | ConfErr::Msg(why)) = e.into() else { return ConfErr::fail("plan replay stopped") };
+                    if multiple {
+                        // The sequence loop supplies the case ID and step.
+                        return ConfErr::fail(format!("plan replay at {name}: {why}"));
+                    }
                     return ConfErr::fail(format!("plan replay at product/{i}/{name}: {why}"));
                 }
             }
@@ -182,7 +187,7 @@ impl Product {
                     let a = self.actions.iter().position(|(_, ops)| ops == group)
                         .ok_or_else(|| ConfErr::msg("unknown witness operation group"))?;
                     let successor = advance(&state, a, 0, i).map_err(|err| {
-                        if sequences.len() == 1 {
+                        if !multiple {
                             return err;
                         }
                         let at = |msg| format!("{} step {}: {msg}", sequence.id, i + 1);
