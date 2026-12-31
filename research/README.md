@@ -2,6 +2,8 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+[既知の修正2件で差分再生と直接検査を比較](paired-replay/README.md)し、両方の版を照合する追加費用を測りました。
+
 [合成的検証と全探索の比較](compositional/README.md)では、独立成分、相互依存、変更時の再利用、抽象反例、影響分析、過去の修正の6例から、どの検査を省けるかを調べました。
 
 [担当交代後の契約の再利用と費用](continuous-verification/protocol.md)は、通常テスト・平文の判断記録・機械検査を伴う契約を比較する事前計画です。採否は未判定です。
