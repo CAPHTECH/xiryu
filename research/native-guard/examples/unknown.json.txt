@@ -1,0 +1,1 @@
+{"planned_values":{"root_module":{"resources":[{"address":"demo.item","mode":"managed","type":"demo","name":"item","values":{}}]}},"resource_changes":[{"address":"demo.item","mode":"managed","type":"demo","name":"item","change":{"actions":["create"],"after_unknown":{"label":true}}}]}
