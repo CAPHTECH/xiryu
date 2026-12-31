@@ -16,7 +16,9 @@ use crate::meta_common::printable;
 use crate::sha256::sha256_hex;
 
 const MODES: [(&str, Kinds, &[&str]); 7] = [
-    ("generate", Kinds { flags: &[], valued: &["--domain", "--compose", "--depth", "--max-tuples", "--out", "--req", "--boundaries"] }, &[]),
+    ("generate", Kinds { flags: &["--refusals", "--suggest-observations"], valued: &[
+        "--domain", "--compose", "--against", "--observe", "--depth", "--max-tuples", "--out", "--req", "--boundaries",
+    ] }, &[]),
     ("compare", Kinds { flags: &[], valued: &["--domain", "--retain"] }, &["original", "candidate", "spec", "obs"]),
     ("guide", Kinds { flags: &[], valued: &[
         "--domain", "--max-steps", "--report", "--bindings", "--analysis-out", "--probes", "--out", "--strategy", "--require-case",
@@ -170,9 +172,16 @@ fn actions(steps: &[Json], name: impl Fn(&Json) -> Option<&str>) -> Result<Json,
 }
 
 fn generate(l: &Line) -> Result<(u8, String), ConfErr> {
+    let observing = ["--observe", "--refusals", "--suggest-observations"].iter().any(|o| l.get(o).is_some());
+    if (observing || l.get("--against").is_some()) && (l.get("--compose").is_none() || l.get("--against").is_none()) {
+        return ConfErr::fail("comparison needs --compose MODEL --against OLD --observe OWNER");
+    }
     if let Some(model) = l.get("--compose") {
         if ["--domain", "--req", "--boundaries"].iter().any(|o| l.get(o).is_some()) || !l.files.is_empty() || l.get("--out").is_none() {
             return ConfErr::fail("use generate --compose MODEL --out NEW_DIRECTORY");
+        }
+        if let Some(old) = l.get("--against") {
+            return test_compose::witness::generate(old, model, l);
         }
         return test_compose::generate(model, l.need("--out")?, l.get("--depth"), l.get("--max-tuples"));
     }
