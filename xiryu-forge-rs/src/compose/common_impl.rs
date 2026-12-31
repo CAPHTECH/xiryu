@@ -179,3 +179,15 @@ pub(crate) fn shortest_common(
     }
     Common::NoDifference
 }
+
+pub(crate) fn common_suite(
+    _old: &Report,
+    _model: &Report,
+    _owners: &BTreeSet<String>,
+    _old_groups: &[Vec<String>],
+    _model_groups: &[Vec<String>],
+    _refusals: bool,
+    _limits: super::common_spec::SuiteLimits,
+) -> super::common_spec::Coverage {
+    todo!("ASSUMPTION_NEEDED: [Q2] cover first distinguishing transitions")
+}

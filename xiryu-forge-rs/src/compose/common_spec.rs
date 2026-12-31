@@ -32,3 +32,40 @@ pub(crate) enum Common {
     NoDifference,
     Limit,
 }
+
+/// #516 [Q1] common_suite uses the same inputs, projections, request
+/// costs and per-direction node accounting as shortest_common. Explore
+/// both directions to exhaustion, continuing past other witnesses but
+/// never extending a prefix already unmatched on the opposite side.
+/// The case and depth caps are inclusive and apply to the merged probes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SuiteLimits {
+    pub max_nodes: usize,
+    pub max_cases: usize,
+    pub max_depth: usize,
+}
+
+/// [Q2] For each first unmatched visible transition, key by admitting
+/// side, selected values before the step, whole final operation group,
+/// refusal flag and selected values after it. Ignore older history and
+/// private state in this key. Keep the first shortest concrete input per
+/// key in breadth-first order (old first, ordered groups). Keep the full
+/// projected history from reset for each retained difference. Merge
+/// identical concrete inputs, preserving discovery order. Differing
+/// initial frames give one empty input and both reset histories.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Probe {
+    pub actions: Vec<Vec<String>>,
+    pub differences: Vec<(OnlyIn, Vec<Frame>)>,
+}
+
+/// [Q3] Complete contains all chosen probes, empty when no shared input
+/// distinguishes. Limit means a matched node would exceed max_nodes.
+/// PlanLimit means too many merged cases or a chosen input too long.
+/// Neither cutoff may return partial coverage.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Coverage {
+    Complete(Vec<Probe>),
+    Limit,
+    PlanLimit,
+}

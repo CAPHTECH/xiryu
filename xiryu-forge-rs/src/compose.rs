@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod common_conformance;
 mod common_impl;
 pub(crate) mod common_spec;
-pub(crate) use common_impl::shortest_common;
+pub(crate) use common_impl::{common_suite, shortest_common};
 pub mod contracts;
 pub mod import_impl;
 pub mod import_spec;
