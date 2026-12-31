@@ -8,7 +8,9 @@ pub mod import_spec;
 mod observation_conformance;
 mod observation_impl;
 pub(crate) mod observation_spec;
-pub(crate) use observation_impl::compare_observed;
+pub(crate) use observation_impl::{compare_attempts, compare_observed};
+#[cfg(test)]
+mod refusal_conformance;
 #[cfg(test)]
 mod suggestion_conformance;
 mod suggestion_impl;

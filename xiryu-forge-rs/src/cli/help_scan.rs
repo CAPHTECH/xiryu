@@ -227,7 +227,7 @@ pub(crate) const PROVE: Cmd = cmd(
 pub(crate) const COMPOSE: Cmd = cmd(
     r#"usage: xiryu compose [-h] [--strategy MODE] [--incremental] [--depth N]
                      [--max-tuples N] [--json] [--graph] [--observe OWNER]
-                     [--suggest-observations] [OLD] MODEL
+                     [--refusals] [--suggest-observations] [OLD] MODEL
 
 Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
 Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
@@ -284,12 +284,17 @@ require, forbid and external. Full search observes all state variables.
                   gives INCOMPLETE. EQUIVALENT keeps the full verdict.
                   With --json, xiryu-compose-observation/v1 includes full_result
                   and observation alongside the full comparison.
+  --refusals      With --observe, include attempts of declared groups that
+                  have no successor at the current state. A refusal preserves
+                  state. Both comparisons and suggestions use these outcomes.
+                  With --json, xiryu-compose-refusals/v1 gives initial,
+                  applied or refused on each witness frame.
   --suggest-observations
                   With --observe, find the fewest extra owners that expose
                   a difference. Break ties by name and show a shortest witness.
                   --max-tuples separately caps the number of candidates.
                   A cutoff gives INCOMPLETE. With --json, read suggestion in
-                  xiryu-compose-suggestion/v1 alongside the original observation.
+                  xiryu-compose-suggestion/v1 (or the --refusals schema).
 Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable,
 3 INCOMPLETE. A match requires two safe complete products."#,
     &[
@@ -300,6 +305,7 @@ Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable
         flag(&["--json"]),
         flag(&["--graph"]),
         val(&["--observe"]),
+        flag(&["--refusals"]),
         flag(&["--suggest-observations"]),
     ],
 );

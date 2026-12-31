@@ -53,6 +53,7 @@ SMOKE_TESTS = (
     "test_composition_impact",
     "test_composition_recheck",
     "test_composition_observation",
+    "test_composition_refusals",
     "test_composition_suggestion",
     "test_recovery",
     "test_interactions",

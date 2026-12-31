@@ -12,6 +12,7 @@ fn frame(actions: &[&str]) -> Frame {
     Frame {
         actions: actions.iter().map(|s| s.to_string()).collect(),
         state: BTreeMap::from([("v.n".into(), Value::Int(0))]),
+        refused: false,
     }
 }
 

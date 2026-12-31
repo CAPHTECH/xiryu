@@ -35,6 +35,7 @@ fn frame(actions: &[&str], n: i64) -> Frame {
     Frame {
         actions: actions.iter().map(|s| s.to_string()).collect(),
         state: BTreeMap::from([("v.n".into(), Value::Int(n))]),
+        refused: false,
     }
 }
 
@@ -151,6 +152,7 @@ fn compare_all_three_state_acyclic_languages_to_full_history_enumeration() {
                         .map(|s| Frame {
                             actions: s.actions.clone(),
                             state: s.observations.clone(),
+                            refused: false,
                         })
                         .collect()
                 })
