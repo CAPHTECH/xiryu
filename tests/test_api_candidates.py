@@ -1,0 +1,77 @@
+"""M27 (#529). Candidate generation must preserve the measured evidence."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from source_review.api_candidates import suggest
+
+
+def row(symbol, status="UNMODELED", action=None):
+    return dict(symbol=symbol, status=status, action=action, observed_via=[])
+
+
+class ApiCandidates(unittest.TestCase):
+    def test_shortest_shared_plan(self):
+        # Q1. Missing bindings and unreachable actions cannot invent replay paths.
+        ops = [row("Queue.send", "OBSERVED", "send"),
+               row("Queue.put", "UNEXERCISED", "submit"),
+               row("Queue.retry", "REJECTED_ONLY", "submit"),
+               row("Queue.save", "NOT_MEASURED", "save"),
+               row("Queue.other")]
+        original = deepcopy(ops)
+        result = suggest(ops, [("send",), ("start", "send", "submit"),
+                               ("start", "submit")], "protocol", {"spec": "sha"})
+        self.assertEqual(ops, original)
+        self.assertEqual([x["symbol"] for x in result["items"]], [r["symbol"] for r in ops[1:]])
+        self.assertEqual([x["status"] for x in result["items"]], [r["status"] for r in ops[1:]])
+        self.assertEqual(len({x["review"] for x in result["items"]}), 4)
+        plan = result["plan"]
+        self.assertEqual(plan["schema"], "xiryu-test-plan/v1")
+        self.assertEqual(plan["domain"], "protocol")
+        self.assertEqual(plan["inputs"], {"spec": "sha"})
+        self.assertTrue(plan["check_properties"])
+        case, = plan["cases"]
+        self.assertEqual(case["steps"], [{"action": "start"}, {"action": "submit"}])
+        self.assertEqual(case["purpose"], "strict_probe")
+        self.assertEqual([x["case_id"] for x in result["items"]], [case["id"], case["id"], None, None])
+        self.assertTrue(all(x["python"] is None for x in result["items"]))
+
+    def test_no_gap(self):
+        result = suggest([row("done", "OBSERVED", "done")], [("done",)], "protocol", {})
+        self.assertEqual(result["items"], [])
+        self.assertIsNone(result["plan"])
+
+    def test_collection_hypotheses(self):
+        # Q2. The sample oracle comes from an explicit collection convention.
+        # The test harness runs only the fixed generated snippets on local examples.
+        ops = [row("ValuesView.count"), row("Dict.__ior__"), row("Seq.extend"),
+               row("Seq.__setitem__"), row("count"), row("Queue.delete")]
+        result = suggest(ops, [], "protocol", {})
+        self.assertIsNone(result["plan"])
+        count, union, extend, assign, function, unknown = result["items"]
+        self.assertIsNone(function["python"])
+        self.assertIsNone(unknown["python"])
+        for item, subject in ((count, [7, 7]), (union, {2: 7, 1: 7}), (extend, [1]), (assign, [1])):
+            with self.subTest(item=item["symbol"]):
+                self.assertTrue(item["assumption"])
+                ns = {}
+                exec(item["python"], ns)
+                ns["check"](subject)
+
+    def test_inconsistent_key_iteration_and_wrong_count(self):
+        # Q3. Membership in a mapping alone missed the M25 iteration problem.
+        class Broken(dict):
+            def __iter__(self):
+                return iter((1, 2))
+
+        class Wrong(list):
+            def count(self, value):
+                return 0
+
+        for symbol, value in (("Map.__ior__", Broken({1: 7, 2: 7})), ("View.count", Wrong([7, 7]))):
+            ns = {}
+            exec(suggest([row(symbol)], [], "protocol", {})["items"][0]["python"], ns)
+            with self.assertRaises(AssertionError):
+                ns["check"](value)
