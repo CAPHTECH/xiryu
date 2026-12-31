@@ -3,6 +3,12 @@
 use super::*;
 
 #[cfg(test)]
+mod impact_conformance;
+mod impact_impl;
+pub(crate) mod impact_spec;
+pub(crate) use impact_impl::impact;
+
+#[cfg(test)]
 mod incremental_conformance;
 mod incremental_impl;
 pub(crate) mod incremental_spec;
