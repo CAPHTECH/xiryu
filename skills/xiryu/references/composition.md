@@ -661,10 +661,12 @@ state and a set of compatible opposite states separately per direction
 and view. A matched reset counts. Revisits and unmatched endpoints are free.
 The product and candidate limits still apply.
 
-NoCommonDifference means the search exhausted the requested views. The
-models may still differ on operations that only one declares. CommonLimit
-means the pair budget stopped the search. Both return INCOMPLETE (3) and
-write no files. The same safety, protocol and replay limits apply as for
+NoCommonDifference means no shared input produced a visible history unique
+to one version in any view searched. CommonLimit means at least one
+direction ran out of space for the next search depth. The search finishes
+checking for differences at the current depth and stops before going
+deeper in either direction. Both reasons return INCOMPLETE (3) and write
+no files. The same safety, protocol and replay limits apply as for
 [the default paired plan](#replay-one-difference).
 
 ## Review an intentional change

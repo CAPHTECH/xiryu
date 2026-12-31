@@ -251,3 +251,30 @@ serve(lambda: None, step, lambda: state)
         for cap, reason in [(1, "ProductLimit"), (5, "CommonLimit"), (6, "NoCommonDifference")]:
             result = self.generate(*paths, "--observe=v", "--shortest-common", f"--max-tuples={cap}", code=3)
             self.assertEqual(result["reason"], reason)
+
+    def test_common_refusal_narrows_the_other_side_before_the_next_request(self):
+        # Old starts with both requests disabled. Both versions can then
+        # visit "only a" followed by "only b". On model, refusing a means
+        # we must already be in "only b", so b cannot also be refused.
+        (self.root / "v.xry").write_text(
+            "mode bmc\nsteps 3\nvar on\ninit not on\naction a: true => not next.on\n"
+            "action b: true => not next.on\nforbid false\n")
+        paths = []
+        for name, start in [("old", "not x"), ("model", "x")]:
+            hidden = (f"mode bmc\nsteps 3\nvar x\nvar y\ninit {start} and not y\n"
+                      "action advance: not y => (not x and next.x and not next.y) or "
+                      "(x and not next.x and next.y)\nforbid false\n")
+            paths.append(self.stock(name, hidden, components={"h": name + ".xry", "v": "v.xry"},
+                                    guards={"v.a": {"h.x": True}, "v.b": {"h.y": True}},
+                                    require=["v.a", "v.b"]))
+        common = ("--shortest-common", "--observe=v")
+        self.assertEqual(self.generate(*paths, *common, code=3)["reason"], "NoCommonDifference")
+        doc = self.generate(*paths, *common, "--refusals")
+        self.assertEqual((doc["only_in"], doc["actions"]), ("old", [["v.a"], ["v.b"]]))
+        self.assertEqual([f["outcome"] for f in doc["witness"]], ["initial", "refused", "refused"])
+
+        # Including h distinguishes the resets without sending a request.
+        self.out = self.root / "initial"
+        reset = self.generate(*paths, *common, "--observe=h")
+        self.assertEqual(reset["actions"], [])
+        self.assertEqual(len(reset["witness"]), 1)
