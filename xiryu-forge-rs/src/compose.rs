@@ -5,6 +5,11 @@ pub mod contracts;
 pub mod import_impl;
 pub mod import_spec;
 #[cfg(test)]
+mod lift_conformance;
+mod lift_impl;
+pub(crate) mod lift_spec;
+pub(crate) use lift_impl::lift_witness;
+#[cfg(test)]
 mod observation_conformance;
 mod observation_impl;
 pub(crate) mod observation_spec;
