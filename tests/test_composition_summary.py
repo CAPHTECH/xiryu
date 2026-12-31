@@ -17,9 +17,11 @@ state = {}
 def reset():
     state['v_reserved'] = mode == 'full'
 def step(action):
+    if mode == 'error' or (mode == 'late_error' and action == 'v_reserve'):
+        return 'error', 'service unavailable'
     if mode == 'invalid':
         state['extra'] = True
-    if action == 'v_reserve' or (action == 'v_rush' and mode == 'model'):
+    if action == 'v_reserve' or (action == 'v_rush' and mode in ('model', 'late_error')):
         state['v_reserved'] = True
     elif action == 'v_release' and mode == 'old':
         state['v_reserved'] = False
@@ -127,6 +129,38 @@ class CompositionSummary(unittest.TestCase):
         self.assertEqual((r["case_count"], r["counts"]["CONFORMS"]), (1, 2))
         r = self.summary(self.replay("old", "full", 1), model, 1)
         self.assertEqual(r["differences"][0]["old"]["failure_step"], 0)
+
+    def test_terminal_implementation_error_after_local_failure(self):
+        self.generate()
+        model = self.replay("model", "model", 0)
+        for flags in ([], [CONTINUE]):
+            old = self.replay("old", "error", 1, *flags)
+            r = self.summary(old, model, 1)
+            self.assertEqual(r["differences"][0]["old"]["reason"], "IMPLEMENTATION_ERROR")
+            self.assertEqual(r["differences"][-1]["old"]["status"], "NOT_RUN")
+        old = self.replay("old", "late_error", 1, CONTINUE)
+        r = self.summary(old, model, 1)
+        self.assertEqual(r["differences"][0]["old"]["reason"], "GUARD_FALSE")
+        self.assertEqual(r["differences"][-1]["old"]["reason"], "IMPLEMENTATION_ERROR")
+        self.assertEqual(r["differences"][-1]["old"]["failure_action"], "v_reserve")
+        doc = json.loads(old.read_bytes())
+        doc["violation"].update(episode=0, reason_code="GUARD_FALSE")
+        old.write_text(json.dumps(doc))
+        self.summary(old, model, 2)
+
+    def test_missing_coverage_cannot_be_turned_into_success(self):
+        self.generate()
+        old = self.replay("old", "old", 3, "--require-action-coverage")
+        model = self.replay("model", "model", 0)
+        doc = json.loads(old.read_bytes())
+        self.assertEqual(doc["coverage"]["actions_never_applied"], ["v_rush"])
+        doc.update(status="CONFORMS", exit_code=0)
+        doc["coverage"]["actions_never_applied"] = []
+        old.write_text(json.dumps(doc))
+        self.summary(old, model, 2)
+        doc["coverage"]["actions"]["v_rush"].update(applied=1, rejected=0)
+        old.write_text(json.dumps(doc))
+        self.summary(old, model, 2)
 
     def test_reject_wrong_pair_and_inconsistent_evidence(self):
         self.generate()
