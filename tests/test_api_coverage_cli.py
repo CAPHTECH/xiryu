@@ -1,0 +1,87 @@
+"""Public API review at the delegated test source boundary (#527)."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+from helpers import REPO, requires_cadical, requires_kernel, run_xiryu
+
+EXAMPLE = REPO / "examples/api/coverage"
+
+
+@requires_kernel
+@requires_cadical
+class ApiCoverageCli(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.model = EXAMPLE / "model.dsl"
+        self.source = Path(tmp.name) / "client.py"
+
+    def scan(self, *args, code=3, source=None):
+        proc = run_xiryu("test", "source", "--api-coverage", "--domain", "protocol",
+                         "--source", str(source or self.source), *args,
+                         str(self.model), str(EXAMPLE / "obs.toml"))
+        self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
+        if code == 2:
+            self.assertFalse(proc.stdout)
+            self.assertNotIn("Traceback", proc.stderr)
+            return
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["schema"], "xiryu-api-coverage/v1")
+        self.assertEqual(doc["result"], "COVERAGE_INSUFFICIENT" if code else "CALLS_OBSERVED")
+        return {op["symbol"]: op for op in doc["operations"]}
+
+    def test_static_never_imports_and_keeps_alias_siblings(self):
+        self.source.write_text("""raise RuntimeError("not executable")
+class ValuesView:
+    if True:
+        def count(self, n): ...
+    else:
+        def count(self, n): ...
+class Dict:
+    def __ior__(self, other): ...
+""")
+        rows = self.scan("--operation", "ValuesView.count=submit")
+        self.assertEqual(rows["ValuesView.count"]["status"], "NOT_MEASURED")
+        self.assertEqual(rows["Dict.__ior__"]["status"], "UNMODELED")
+
+    def test_guide(self):
+        path = EXAMPLE / "queue.py"
+        rows = self.scan("--structure", "--probe-python", sys.executable, "--driver", str(path),
+                         "--operation", "Queue.enqueue=submit", source=path)
+        self.assertEqual({k: v["status"] for k, v in rows.items()},
+                         {"Queue.enqueue": "OBSERVED", "Queue.count": "UNMODELED",
+                          "Queue.__ior__": "UNMODELED"})
+
+    def test_conditional_calls(self):
+        self.model = self.source.with_suffix(".dsl")
+        self.model.write_text("mode induction\nsteps 2\nflags saved\ninit not saved\n"
+                              "action submit: true => not next.saved\ninvariant true\n")
+        for call, outcome, status in (("submit()", "applied", "OBSERVED"),
+                                      ("submit()", "rejected", "REJECTED_ONLY"),
+                                      ("pass", "applied", "UNEXERCISED")):
+            with self.subTest(status=status):
+                self.source.write_text(f"""if False:
+    def submit(): raise ValueError
+else:
+    def submit(): pass
+def reset(): pass
+def step(action):
+    {call}
+    return "{outcome}", None
+def snapshot(): return {{"saved": False}}
+""")
+                rows = self.scan("--structure", "--probe-python", sys.executable,
+                                 "--driver", str(self.source), code=0 if status == "OBSERVED" else 3)
+                self.assertEqual(rows["submit"]["status"], status)
+
+    def test_errors_before_driver_start(self):
+        marker = self.source.with_suffix(".started")
+        self.source.write_text(f"open({str(marker)!r}, 'w').close()\ndef submit(): pass\n")
+        for invalid in (("--operation", "submit=missing"), ("--language", "rust"),
+                        ("--propose", str(marker))):
+            self.scan("--structure", "--probe-python", sys.executable,
+                      "--driver", str(self.source), *invalid, code=2)
+            self.assertFalse(marker.exists())
