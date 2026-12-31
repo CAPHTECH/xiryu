@@ -29,11 +29,15 @@ for line in sys.stdin:
         out = "rejected" if op == "deny" else "applied"
         reply = dict(outcome=out, state=dict(a=False))
         if episode == 2:
+            if sys.argv[2] in ("valid", "wrong_effect"):
+                reply.update(outcome="applied", state=dict(a=sys.argv[2] == "wrong_effect"))
             if sys.argv[2] == "extra":
                 reply["state"]["extra"] = True
             if sys.argv[2] in ("error", "bogus"):
                 reply["outcome"] = sys.argv[2]
     print(json.dumps(reply), flush=True)
+if sys.argv[2] == "crash":
+    sys.exit(17)
 """
 
 
@@ -120,6 +124,30 @@ class PlanContinue(unittest.TestCase):
                     self.assertEqual((r["violation"]["episode"], r["violation"]["reason_code"]), (1, reason))
                     x, y, z = r["plan"]["results"]
                     self.assertEqual((x["reason"], y["reason"], z["status"]), ("ENABLED_REJECTED", reason, "NOT_RUN"))
+                    if code == 5:
+                        self.assertIn("earlier", r["scope"])
+
+    def test_invalid_application_cannot_satisfy_an_earlier_probe(self):
+        cases = [case("probe", "deny", purpose="probe"), case("apply", "deny")]
+        r = self.drive(1, cases, "wrong_effect")
+        self.assertEqual(r["stats"]["applied"], 1)  # the driver did claim an application
+        self.assertEqual(r["violation"]["reason_code"], "EFFECT_MISMATCH")
+        self.assertEqual([c.get("reason") for c in r["plan"]["results"]], ["NEVER_APPLIED", "EFFECT_MISMATCH"])
+        self.assertEqual(r["coverage"]["plan"]["unmet_cases"], ["probe", "apply"])
+        self.assertEqual(self.drive(0, cases, "valid")["coverage"]["plan"]["unmet_cases"], [])
+
+    def test_unclean_exit_gives_no_verdict_after_two_failures(self):
+        self.assertIn("exited with code 17", self.drive(2, self.cases, "crash"))
+        self.assertEqual(self.log.read_text().splitlines().count("reset"), 3)
+
+    def test_property_violation_skips_suffix_and_resets(self):
+        spec = self.driver.parent / "s.dsl"
+        spec.write_text(spec.read_text().replace("ok: true => not next.a", "ok: true => next.a"))
+        cases = [case("empty"), case("forbidden", "ok", "deny"), case("again")]
+        r = self.drive(1, cases, "wrong_effect", flags=(FLAG, "--check-properties"))
+        self.assertEqual(self.log.read_text().splitlines(), ["handshake", "reset", "reset", "ok", "reset"])
+        _, bad, last = r["plan"]["results"]
+        self.assertEqual((bad["reason"], bad["failure_step"], last["status"]), ("FORBID_REACHED", 1, "PASS"))
 
     def test_never_applied_does_not_erase_direct_failures(self):
         cases = [case("both", "deny", "bad", purpose="probe"), case("only", "deny", purpose="probe")]
