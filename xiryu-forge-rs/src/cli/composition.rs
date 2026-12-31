@@ -728,6 +728,9 @@ fn evaluate(
         if let Some(report) = refine(&new.model, limits).map_err(error)? {
             return refinement_output(&new.model, &new.columns, report, json, None);
         }
+        if let Some(report) = impact(&new.model, limits, None).map_err(error)? {
+            return Ok((0, impact_output(report, json)));
+        }
     }
     let complete = new.complete() && old.as_ref().is_none_or(Side::complete);
     let delta = match &old {

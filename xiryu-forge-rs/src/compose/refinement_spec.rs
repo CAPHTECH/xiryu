@@ -22,9 +22,10 @@
 //! [Q5] CLI --strategy refine opts in. Comparison, --graph and external
 //! labels use full search. No cache access. Conflicts with --incremental.
 //! [Q6] #496. For one model with rules, no graph or external labels, auto
-//! alone retries a full TupleLimit via refine with the same limits. Only
-//! Some replaces the report, using the explicit refinement output. None
-//! keeps the original full report, including partial violations. Propagate
+//! alone retries a full TupleLimit via refine with the same limits. Some
+//! takes precedence, using the explicit refinement output. On None try
+//! impact without a cache (#502, impact_spec Q5). If both fail to finish,
+//! keep the original full report, including partial violations. Propagate
 //! errors. Never retry DepthLimit or --incremental. No cache access.
 //!
 //! #498. cached_refine(model, limits, old) is pure. Only the host reads or
