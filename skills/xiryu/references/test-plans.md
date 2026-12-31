@@ -810,8 +810,8 @@ list. A matching method name alone cannot establish a contract.
 - Each item preserves the symbol, action and status and gives a review step.
   OBSERVED symbols are omitted. The four fixed Python examples cover
   multiplicity and absence for count, mapping identity and key iteration
-  for __ior__, empty extend and reversed empty-slice assignment for
-  __setitem__. They take a prepared subject and may mutate it. Other
+  for `__ior__`, empty then nonempty `extend` and reversed empty-slice
+  assignment for `__setitem__`. They take a prepared subject and may mutate it. Other
   operations have null python and assumption fields.
 - The shared `plan` is an ordinary fixed plan with one shortest available
   input sequence per bound action ending in that action. Multiple items
@@ -821,7 +821,8 @@ list. A matching method name alone cannot establish a contract.
   observed effects before interpreting results.
 - A null case_id means no replay case was generated. Unbound operations
   need an action or a separate test. Check `plan_note` for unreachable
-  actions or probe limits. A null plan means no cases. A probe explicitly
+  actions or probe limits. A model-wide probe limit prevents all replay cases,
+  even for otherwise simple actions. A null plan means no cases. A probe explicitly
   requested outside its supported limits still fails with exit 2.
 
 For a replay with a trusted stdio driver, continue in the same shell:
@@ -831,16 +832,20 @@ p=research/observation/outbox
 "$x" test source --api-coverage --suggest-tests --domain protocol \
   --source "$p/service.py" --driver "$p/service.py" \
   "$p/model.dsl" "$p/reviewed.toml" >"$w/review.json" || test "$?" = 3
+(
 jq -e '.test_candidates.plan' "$w/review.json" >"$w/plan.json" || exit $?
 "$x" conformance --domain protocol "$p/model.dsl" "$p/reviewed.toml" \
   --plan "$w/plan.json" --cmd "python3 -B $p/service.py"
 "$x" conformance --domain protocol "$p/model.dsl" "$p/reviewed.toml" \
   --plan "$w/plan.json" --cmd "python3 -B $p/service.py missing_message"
+)
 ```
 
 Expect source COVERAGE_INSUFFICIENT (3), then CONFORMS (0) and
 CONFORMANCE_VIOLATED (1). The latter intentionally omits the notification.
 This comparison covers only the sampled submit and its projected effects.
+CONFORMS cannot establish that a specific Python symbol ran. Recheck the
+binding and run an explicit probe to measure dispatch after a change.
 
 ### Structural review
 

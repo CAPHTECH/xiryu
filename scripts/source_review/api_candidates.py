@@ -30,11 +30,14 @@ _EXAMPLES = {
 """,
     ),
     "extend": (
-        "Use a mutable sequence initially [1] with list-style extend.",
+        "Use a mutable sequence initially [1] whose extend appends all supplied integers in order.",
         """def check(subject):
     subject.extend([])
-    if list(subject) != [1]:
+    if len(subject) != 1 or list(subject) != [1]:
         raise AssertionError("extending with an empty list changed the sequence")
+    subject.extend([2, 3])
+    if len(subject) != 3 or list(subject) != [1, 2, 3]:
+        raise AssertionError("extend must append both values in order")
 """,
     ),
     "__setitem__": (
