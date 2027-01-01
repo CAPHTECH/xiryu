@@ -218,14 +218,14 @@ _LIST_STEPS = {
     "insert": "[1, 2], (lambda s: s.insert(sys.maxsize + 1, 3), lambda s: s.insert(1, 3))",
 }
 
-_LIST_CHECK = """def check(make):
+_LIST_CHECK = """def %s(make):
     import sys
     expected, steps = %s
     subject = make(expected.copy())
 
     def outcome(operation, sequence):
         try:
-            return (None, operation(sequence))
+            return (None, operation(sequence))%s
         except Exception as exc:
             return (type(exc), None)
 
@@ -268,8 +268,17 @@ def list_comparisons(operations):
         if (owner and row["status"] != "OBSERVED" and method in _LIST_STEPS
                 and "__len__" in available and "keys" not in available
                 and available.intersection(("__iter__", "__getitem__"))):
-            cases.append(dict(symbol=row["symbol"],
-                              assumption="make(iterable) builds a fresh mutable sequence with "
-                                         "list semantics for distinct integers.",
-                              python=_LIST_CHECK % _LIST_STEPS[method]))
+            assumption = ("make(iterable) builds a fresh mutable sequence with "
+                          "list semantics for distinct integers.")
+            snippet = _LIST_CHECK % ("check", _LIST_STEPS[method], "")
+            if method == "extend":
+                assumption += (" Opt in to check_self_extend(make) only if self-extension "
+                               "should preserve duplicates in order. Use external time and "
+                               "memory limits because the sequence may grow without bound.")
+                # Resource exhaustion leaves the comparison inconclusive.
+                snippet += "\n" + _LIST_CHECK % (
+                    "check_self_extend", "[1, 2], (lambda s: s.extend(s),)",
+                    "\n        except MemoryError:\n            raise",
+                )
+            cases.append(dict(symbol=row["symbol"], assumption=assumption, python=snippet))
     return cases

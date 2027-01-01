@@ -990,6 +990,10 @@ whose documented behavior matches Python list for the example inputs.
 
 - `reverse` checks order after reversal and restoration.
 - `extend` checks state after successive appends of new values.
+  Its snippet also defines `check_self_extend(make)`. Only call it if
+  duplicates are allowed and extending a sequence with itself should
+  append its original elements once. The ordinary `check(make)` never
+  calls this second function.
 - `pop` checks returned values and removal, then attempts an empty pop.
 - `insert` first uses an overflowing index, then a valid insertion.
 
@@ -1000,8 +1004,34 @@ heuristics. At each step,
 compare the return value and its type or the exception type. Also compare
 length, order, membership of integers 1 through 4 and positions of present
 items when index is callable, initially and after each step including
-rejection. These inputs do not cover duplicates, all indices, exception
-messages, internal state or external effects.
+rejection. The ordinary inputs use distinct values. These checks do not
+cover all indices, exception messages, internal state or external effects.
+
+For the Items example above, review the generated Python before running
+this Linux example in the same shell. It combines the two class definitions
+with the reviewed snippet and calls only the self-extension check.
+
+```bash
+(
+set -eo pipefail
+cat "$w/items.py" >"$w/items_check.py"
+jq -er '.test_candidates.list_comparisons[] | select(.symbol == "Items.extend") | .python' "$w/compare.json" >>"$w/items_check.py"
+echo 'check_self_extend(Items)' >>"$w/items_check.py"
+ulimit -v 262144
+timeout -s KILL 10 python3 -I -S -B "$w/items_check.py"
+)
+```
+
+Expect exit 0 and no output. An implementation that iterates over its
+growing receiver can exhaust memory. The snippet sets no limits itself.
+Limit memory and enforce a timeout from outside the Python process.
+A timeout or resource failure is inconclusive. The self-extension check
+propagates MemoryError. Aliasing through iterators is untested.
+
+The call should return normally. It compares `x.extend(x)` starting from
+`[1, 2]` against list, including a None return and state `[1, 2, 1, 2]`.
+If available, index must report the first occurrence. An AssertionError
+reports a mismatch under these assumptions.
 
 The inherited scan follows earlier named bases in this file and
 `from collections.abc import Sequence, MutableSequence` (including aliases
@@ -1010,14 +1040,12 @@ resolving runtime method order. Dynamic definitions, shadowing, branches
 and other imports can give extra or missing candidates. The four M31
 regressions were used to design these checks. The general detection rate is unknown.
 
-In M33 (research/list-comparison), all four examples passed on both
-sides of 47 changes to FrozenList and BoxList. They missed all four
-confirmed BoxList fixes. One direct control exercised a generated method by extending
-a list with itself. The example passes a different list. The others
-concerned reinitialization and the result classes of addition and slicing.
-Check those contracts separately. A subclass may promise to return its
-own type even when the built-in list returns a plain list. Use bounded
-observation if a self-extension could keep appending indefinitely.
+In M33 (research/list-comparison), the four ordinary examples passed on
+both sides of 47 changes to FrozenList and BoxList. They missed all four
+confirmed BoxList fixes. M34 uses the known self-extension case as a
+regression with an external bound on append calls. Check reinitialization
+and the result classes of addition and slicing separately. A subclass may
+promise to return its own type even when list returns a plain list.
 
 ### Structural review
 
