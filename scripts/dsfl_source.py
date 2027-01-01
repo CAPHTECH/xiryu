@@ -146,11 +146,11 @@ def api_review(args):
     else:
         report["result"] = "CALLS_OBSERVED"
     if args.suggest_tests:
-        report["test_candidates"] = test_candidates(report, model, args.domain)
+        report["test_candidates"] = test_candidates(report, model, args.domain, args.suggest_sequences)
     return report
 
 
-def test_candidates(report, model, domain):
+def test_candidates(report, model, domain, include_sequences=False):
     """Reuse probe inputs if present. Generating suggestions never starts a driver."""
     from source_review import api_candidates, structure
 
@@ -168,6 +168,8 @@ def test_candidates(report, model, domain):
     if not note and any(i["action"] and not i["case_id"] for i in result["items"]):
         note = "No enabled path found for the bound operations without a case."
     result["plan_note"] = note
+    if include_sequences:
+        result["sequences"] = api_candidates.sequences(operations)
     return result
 
 
@@ -192,6 +194,8 @@ def main():
                         "--operation SYMBOL=ACTION binds without filtering")
     p.add_argument("--suggest-tests", action="store_true",
                    help="add review-only test candidates and reachable replay cases to --api-coverage")
+    p.add_argument("--suggest-sequences", action="store_true",
+                   help="include review-only Python operation sequences (implies --suggest-tests, requires --api-coverage)")
     p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")
     p.add_argument("--probe-python", metavar="PYTHON", help="execute a trusted Python driver twice with --structure")
     p.add_argument("--watch-sequence", metavar="GLOBAL", help="also compare a JSON sequence in the driver")
@@ -209,6 +213,10 @@ def main():
     p.add_argument("--project", type=Path, help="copy a trusted Python project for unit sampling or mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
     args = p.parse_args()
+    if args.suggest_sequences:
+        if not args.api_coverage:
+            p.error("--suggest-sequences requires --api-coverage")
+        args.suggest_tests = True
     if args.suggest_tests and not args.api_coverage:
         p.error("--suggest-tests requires --api-coverage")
     if args.probe_python and not args.structure or args.watch_sequence and not args.probe_python:
