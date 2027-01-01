@@ -86,3 +86,65 @@ class ApiCandidates(unittest.TestCase):
         exec(suggest([row("Seq.extend")], [], "protocol", {})["items"][0]["python"], ns)
         with self.assertRaises(AssertionError):
             ns["check"](Noop([1]))
+
+
+class SequenceCandidates(unittest.TestCase):
+    def test_scope_and_purity(self):
+        from source_review.api_candidates import sequences
+        rows = [row("S.add", "OBSERVED"), row("add"), row("S.unknown"),
+                row("S.discard"), row("S.add", "REJECTED_ONLY")]
+        original = deepcopy(rows)
+        cases = sequences(rows)
+        self.assertEqual(rows, original)
+        self.assertEqual([c["symbol"] for c in cases], ["S.discard", "S.add"])
+        for case in cases:
+            self.assertTrue(case["assumption"])
+            self.assertNotIn(case["symbol"], case["python"])
+
+    def test_sequences(self):
+        from source_review.api_candidates import sequences
+
+        class BadIndex(list):
+            def __getitem__(self, key):
+                if len(self) == 1500 and key == 1200:
+                    return -1
+                return super().__getitem__(key)
+
+        class Stale(list):
+            def __contains__(self, value):
+                return False
+
+        class Alias(set):
+            def __copy__(self):
+                return self
+
+        class Ignore(set):
+            def discard(self, value):
+                pass
+
+        for method, good, bad in (("__getitem__", list, BadIndex),
+                                  ("__setitem__", list, Stale),
+                                  ("add", set, Alias), ("discard", set, Ignore)):
+            with self.subTest(method=method):
+                case, = sequences([row("C." + method)])
+                ns = {}
+                exec(case["python"], ns)
+                ns["check"](good)
+                with self.assertRaises(AssertionError):
+                    ns["check"](bad)
+
+    def test_index_boundaries(self):
+        from source_review.api_candidates import sequences
+        case, = sequences([row("Seq.__getitem__")])
+        ns = {}
+        exec(case["python"], ns)
+        for size, index in ((0, 0), (0, -1), (1, 0), (2, -1), (999, 998),
+                            (1000, -1001), (1001, 1001)):
+            class Fault(list):
+                def __getitem__(self, key):
+                    if len(self) == size and key == index:
+                        return -1
+                    return super().__getitem__(key)
+
+            with self.subTest(size=size, index=index), self.assertRaises(AssertionError):
+                ns["check"](Fault)

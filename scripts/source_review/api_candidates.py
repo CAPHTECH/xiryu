@@ -82,3 +82,71 @@ def suggest(operations, paths, domain, inputs):
         plan = dict(schema="xiryu-test-plan/v1", domain=domain, inputs=inputs,
                     check_properties=True, cases=list(cases.values()))
     return dict(items=items, plan=plan)
+
+
+_SEQUENCES = {
+    "__getitem__": (
+        "make(iterable) builds a fresh integer sequence with list-style indexing.",
+        """def check(make):
+    for size in (0, 1, 2, 999, 1000, 1001, 1500):
+        subject = make(range(size))
+        if size and (subject[0] != 0 or subject[size - 1] != size - 1 or subject[-1] != size - 1):
+            raise AssertionError("wrong endpoint at size %d" % size)
+        if size == 1500 and subject[1200] != 1200:
+            raise AssertionError("wrong value at index 1200")
+        for index in (size, -size - 1):
+            try:
+                subject[index]
+            except IndexError:
+                continue
+            raise AssertionError("accepted out-of-range index %d" % index)
+""",
+    ),
+    "__setitem__": (
+        "make(iterable) builds a fresh mutable integer sequence supporting indexed replacement.",
+        """def check(make):
+    subject = make([1])
+    subject[0] = 2
+    if 1 in subject or 2 not in subject or list(subject) != [2]:
+        raise AssertionError("membership or iteration disagrees with replacement")
+""",
+    ),
+    "add": (
+        "make(iterable) builds a fresh integer collection whose shallow copy supports independent additions.",
+        """def check(make):
+    import copy
+    original = make([1])
+    clone = copy.copy(original)
+    clone.add(2)
+    for subject, expected in ((original, [1]), (clone, [1, 2])):
+        if len(subject) != len(expected) or sorted(subject) != expected:
+            raise AssertionError("unexpected contents after adding to a copy")
+        if 1 not in subject or (2 in subject) != (2 in expected):
+            raise AssertionError("unexpected membership after adding to a copy")
+""",
+    ),
+    "discard": (
+        "make(iterable) builds a fresh mutable integer set whose discard ignores absent values.",
+        """def check(make):
+    subject = make([1, 2])
+    for value, expected in ((3, [1, 2]), (1, [2]), (1, [2])):
+        subject.discard(value)
+        if len(subject) != len(expected) or sorted(subject) != expected:
+            raise AssertionError("unexpected contents after discard")
+        for item in (1, 2, 3):
+            if (item in subject) != (item in expected):
+                raise AssertionError("unexpected membership after discard")
+""",
+    ),
+}
+
+
+def sequences(operations):
+    """Suggest fixed operation sequences for supported methods with coverage gaps."""
+    cases = []
+    for row in operations:
+        owner, _, method = row["symbol"].rpartition(".")
+        if row["status"] != "OBSERVED" and owner and method in _SEQUENCES:
+            assumption, source = _SEQUENCES[method]
+            cases.append(dict(symbol=row["symbol"], assumption=assumption, python=source))
+    return cases
