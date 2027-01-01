@@ -223,6 +223,11 @@ class InheritedCli(unittest.TestCase):
             self.assertEqual(compared, selected)
             self.assertEqual({c["symbol"] for c in cases},
                              {"Seq.extend", "Seq.insert", "Seq.pop", "Seq.reverse"})
+            for case in cases:
+                self.assertEqual(set(case), {"symbol", "assumption", "python"})
+                scope = {}
+                exec(case["python"], scope)
+                self.assertEqual("check_self_extend" in scope, case["symbol"] == "Seq.extend")
             self.assertTrue(all(r["origin"] == "inherited_candidate"
                                 for r in compared["operations"] if r["symbol"] != "Seq.marker"))
 

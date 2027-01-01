@@ -267,6 +267,83 @@ class ListComparisons(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     scope["check"](bad)
 
+    def test_self_extend_is_separate_and_compares_aliasing(self):
+        # #543: preserve the ordinary calls. Only the explicit check may
+        # pass the receiver itself. Use the two-item M33 input.
+        from source_review.api_candidates import list_comparisons
+        case, = list_comparisons([row("C.extend"), row("C.__len__"), row("C.__iter__")])
+        scope = {}
+        exec(case["python"], scope)
+        calls = []
+
+        class Sequence(list):
+            def extend(self, other):
+                calls.append((list(self), other is self, list(other)))
+                return super().extend(other)
+
+        scope["check"](Sequence)
+        self.assertEqual(calls, [([1], False, [2]), ([1, 2], False, [3])])
+        calls.clear()
+        check = scope["check_self_extend"]
+        check(Sequence)
+        self.assertEqual(calls, [([1, 2], True, [1, 2])])
+        check(list)
+        self.assertIn("duplicate", case["assumption"].lower())
+
+        # Python list retains duplicates in order and returns None.
+        class Broken(list):
+            def extend(self, other):
+                if other is not self:
+                    return super().extend(other)
+                if fault == "reject":
+                    raise ValueError()
+                super().extend([2, 1] if fault == "order" else other)
+                if fault == "revisit":
+                    self.append(self[0])
+                if fault == "return":
+                    return False
+
+            def index(self, item):
+                if fault == "last index" and self.count(item) > 1:
+                    return len(self) - 1 - self[::-1].index(item)
+                return super().index(item)
+
+        for fault in ("reject", "order", "revisit", "return", "last index"):
+            with self.subTest(fault=fault):
+                scope["check"](Broken)
+                with self.assertRaises(AssertionError):
+                    check(Broken)
+
+    def test_self_extend_growth_and_memory_limit(self):
+        # #543: reproduce the M33 loop with a bound. Resource exhaustion
+        # cannot establish a behavioral mismatch.
+        from source_review.api_candidates import list_comparisons
+        case, = list_comparisons([row("C.extend"), row("C.__len__"), row("C.__iter__")])
+        scope = {}
+        exec(case["python"], scope)
+        check = scope["check_self_extend"]
+        visited = []
+
+        class Growing(list):
+            def extend(self, other):
+                for item in other:
+                    visited.append(item)
+                    if len(visited) > 2:
+                        raise RuntimeError("revisited appended item")
+                    self.append(item)
+
+        with self.assertRaisesRegex(AssertionError, "RuntimeError"):
+            check(Growing)
+        self.assertEqual(visited, [1, 2, 1])
+
+        class Exhausted(list):
+            def extend(self, other):
+                self.append(1)
+                raise MemoryError()
+
+        with self.assertRaises(MemoryError):
+            check(Exhausted)
+
     def test_pop_result_and_exception_types(self):
         from source_review.api_candidates import list_comparisons
         case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])
