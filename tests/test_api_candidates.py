@@ -594,6 +594,13 @@ class ListComparisons(unittest.TestCase):
         check(Separate)
         check(list)
 
+        class Plain(Shared):
+            # The result type is a separate contract.
+            def __copy__(self):
+                return list(self.data)
+
+        check(Plain)
+
         class Same(Shared):
             def __copy__(self):
                 return self

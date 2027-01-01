@@ -1173,10 +1173,10 @@ class Log:
 PYTHON
 (
 set -e
-status=0
+code=0
 "$x" test source --api-coverage --compare-list --domain protocol \
-  --source "$w/log.py" "$p/model.dsl" "$p/obs.toml" >"$w/copy.json" || status=$?
-test "$status" = 3
+  --source "$w/log.py" "$p/model.dsl" "$p/obs.toml" >"$w/copy.json" || code=$?
+test "$code" = 3
 jq -e '.test_candidates.list_shallow_copies[]' "$w/copy.json"
 )
 ```
