@@ -174,3 +174,26 @@ class SequenceCli(unittest.TestCase):
                 old = run_xiryu("test", "source", flag, *args)
                 self.assertEqual(old.returncode, 3, old.stderr)
                 self.assertEqual(json.loads(old.stdout), expected)
+
+
+class SelectionCli(unittest.TestCase):
+    def test_selection_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "items.py"
+            source.write_text("raise RuntimeError()\nclass Items(list): pass\nclass Partial:\n    def add(self, x): pass\n")
+            args = ("--domain", "protocol", "--source", str(source),
+                    str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            bad = run_xiryu("test", "source", "--select-checks", *args)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("--select-checks requires --api-coverage", bad.stderr)
+            for flags in ([], ["--suggest-sequences"]):
+                before = run_xiryu("test", "source", "--api-coverage", "--suggest-tests", *flags, *args)
+                after = run_xiryu("test", "source", "--api-coverage", "--select-checks", *flags, *args)
+                self.assertEqual((before.returncode, after.returncode), (3, 3), after.stderr)
+                doc = json.loads(after.stdout)
+                selection = doc["test_candidates"].pop("selection")
+                self.assertEqual(doc, json.loads(before.stdout))
+                self.assertEqual([(c["symbol"], c["kind"]) for c in selection["selected"]],
+                                 [("Items.__getitem__", "sequence"), ("Items.__setitem__", "sequence"),
+                                  ("Items.__setitem__", "rejected_slice")])
+                self.assertEqual([c["symbol"] for c in selection["deferred"]], ["Partial.add"])
