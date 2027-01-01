@@ -2,6 +2,8 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+[固定の Python テスト候補を未見の修正で評価](candidate-holdout/README.md)し、直接再現できた3件を見逃した理由を調べました。
+
 [修正を伏せた SortedDict の評価](blind-dict/README.md)では、値ビューの列挙だけでは count の不具合を見逃しました。
 
 [既知の修正2件で差分再生と直接検査を比較](paired-replay/README.md)し、両方の版を照合する追加費用を測りました。

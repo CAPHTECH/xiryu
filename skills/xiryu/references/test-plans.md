@@ -826,6 +826,11 @@ list. A matching method name alone cannot establish a contract.
   even for otherwise simple actions. A null plan means no cases. A probe explicitly
   requested outside its supported limits still fails with exit 2.
 
+In a small SortedList evaluation (M28, research/candidate-holdout), the
+fixed Python examples missed all three directly reproduced defects.
+Try larger inputs, membership after assignment and changes to a shallow
+copy. A failure on both revisions does not identify the bug fixed between them.
+
 For a replay with a trusted stdio driver, continue in the same shell:
 
 ```sh
