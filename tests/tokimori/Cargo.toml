@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dev-dependencies]
-tokimori = "=0.4.0"
+tokimori = "=0.6.0"
 xiryu-forge-rs = { path = "../../xiryu-forge-rs" }
 xiryu-decl-ir = { path = "../../xiryu-forge-rs/crates/xiryu-decl-ir" }
 xiryu-decl-semantics = { path = "../../xiryu-forge-rs/crates/xiryu-decl-semantics" }

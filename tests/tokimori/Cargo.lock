@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "tokimori"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c40e129f50bb869ccfe3ede0b2e4319035f26ac4f9d2e0daaaffb5ae92638cad"
+checksum = "4e1930b85fbb0ec1eeba6e945ba302c771252d28f7e7d2f09e6f1e43290d4787"
 
 [[package]]
 name = "xiryu-decl-ir"

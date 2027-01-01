@@ -139,7 +139,7 @@ When a `main` run fails (a push run, or the QA run on `main`):
 
 ## Tokimori cross-check
 
-The [test crate](../tests/tokimori/) pins Tokimori 0.4.0 in its own Cargo workspace.
+The [test crate](../tests/tokimori/) pins Tokimori 0.6.0 in its own Cargo workspace.
 The first run needs access to crates.io or a populated Cargo cache. The kernel and Forge
 workspaces keep their existing dependency checks. Cargo builds Forge separately for this
 test crate. The PR job caches those artifacts in the Forge build directory.
@@ -154,8 +154,10 @@ Verdict mismatches identify the graph by three row masks. Bits 0, 1 and 2 select
 `s0`, `s1` and `s2` respectively.
 
 These checks cover the explicit explorer. The CLI, SAT encoding and proof kernels have
-separate tests. Total graphs avoid the difference between Tokimori repeating a terminal
-state and xiryu excluding finite deadlocking runs from LTL.
+separate tests. By default, Tokimori repeats terminal states, while xiryu excludes finite
+deadlocking runs from LTL. Every graph here has a successor at each state, so both tools
+consider the same executions. For graphs with deadlocks, use Tokimori's
+`TerminalSemantics::InfinitePathsOnly` to match xiryu.
 
 ## Before opening or updating a pull request
 

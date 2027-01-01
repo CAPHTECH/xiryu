@@ -53,7 +53,7 @@ fn three_state_total_graphs() {
         responses += usize::from(response == "VERIFIED");
         unreachable += usize::from(!triggered);
     }
-    // Independent cycle enumeration in Tokimori v0.4.0 tools/check_state_machine.py.
+    // Independent cycle enumeration in Tokimori v0.6.0 tools/check_state_machine.py.
     assert_eq!((inevitable, responses, unreachable), (63, 135, 91));
 }
 
