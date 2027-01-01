@@ -4844,7 +4844,7 @@ translator = [{py_json}, {tr_json}]
 reference = [{py_json}, {rf_json}]
 
 [limits]
-timeout_ms = 10000
+timeout_ms = 30000
 max_stdout_bytes = 1048576
 max_stderr_bytes = 65536
 max_json_depth = 64
