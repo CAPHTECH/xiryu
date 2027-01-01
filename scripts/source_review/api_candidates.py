@@ -255,17 +255,19 @@ _LIST_CHECK = """def %s(make):
 """
 
 
+def _sequence_like(available):
+    # A set also has pop, but does not promise to remove the last item.
+    if "discard" in available and "__getitem__" not in available:
+        return False
+    return ("__len__" in available and "keys" not in available
+            and bool(available.intersection(("__iter__", "__getitem__"))))
+
+
 def _list_gaps(operations, targets):
     methods = _methods_by_owner(operations)
     for row in operations:
         owner, _, method = row["symbol"].rpartition(".")
-        available = methods[owner]
-        # A set also has pop, but does not promise to remove the last item.
-        if "discard" in available and "__getitem__" not in available:
-            continue
-        if (owner and row["status"] != "OBSERVED" and method in targets
-                and "__len__" in available and "keys" not in available
-                and available.intersection(("__iter__", "__getitem__"))):
+        if owner and row["status"] != "OBSERVED" and method in targets and _sequence_like(methods[owner]):
             yield row["symbol"], method
 
 
@@ -312,16 +314,18 @@ _RESULT_OPERATIONS = {
     result = subject[1:]"""),
 }
 
+_CHECK_VALUES = """    def check_values(sequence, values, label):
+        if len(sequence) != len(values) or list(islice(sequence, len(values) + 1)) != values:
+            raise AssertionError(f"{label}: size or iteration differs from list")
+"""
+
 _RESULT_CHECK = """def check_result_type(make, expected_type, *, exact):
     from itertools import islice
 
     if not isinstance(expected_type, type) or not isinstance(exact, bool):
         raise TypeError("expected_type must be a class and exact must be a bool")
 
-    def check_values(sequence, values, label):
-        if len(sequence) != len(values) or list(islice(sequence, len(values) + 1)) != values:
-            raise AssertionError(f"{label}: size or iteration differs from list")
-
+""" + _CHECK_VALUES + """
     initial = [1, 2]
     subject = make(initial.copy())
     check_values(subject, initial, "initial sequence")
@@ -347,3 +351,35 @@ def list_result_types(operations):
         operation, snippet = _RESULT_OPERATIONS[method]
         cases.append(dict(symbol=symbol, assumption=assumption % operation, python=_RESULT_CHECK % snippet))
     return cases
+
+
+_COPY_CHECK = """def check_shallow_copy(make):
+    import copy
+    from itertools import islice
+
+""" + _CHECK_VALUES + """
+    original = make([1, 2])
+    check_values(original, [1, 2], "initial sequence")
+    clone = copy.copy(original)
+    check_values(original, [1, 2], "original after copying")
+    check_values(clone, [1, 2], "copy")
+    clone.append(3)
+    check_values(clone, [1, 2, 3], "copy after appending")
+    check_values(original, [1, 2], "original after appending to the copy")
+"""
+
+
+def list_shallow_copies(operations):
+    """Offer one copy check per sequence-like owner with append, observed or not.
+
+    copy.copy is not an inventoried operation, so no observation covers it.
+    """
+    assumption = ("Use only with a trusted make(iterable) that builds a fresh mutable sequence "
+                  "with list semantics for distinct integers, and only if the API promises that "
+                  "copy.copy(x) returns an independent outer container. Nested values may stay "
+                  "shared. x.copy() is a separate operation. Calls append on the copy. "
+                  "Use external time and memory limits.")
+    methods = _methods_by_owner(operations)
+    return [dict(owner=owner, assumption=assumption, python=_COPY_CHECK)
+            for owner, available in methods.items()
+            if owner and "append" in available and _sequence_like(available)]

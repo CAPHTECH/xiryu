@@ -296,8 +296,8 @@ class InheritedCli(unittest.TestCase):
         return type(self)(self.items)
 """
         guide = (REPO / "skills/xiryu/references/test-plans.md").read_text(encoding="utf-8")
-        self.assertIn(shared, guide)
-        self.assertIn(fixed[len(shared):], guide)
+        self.assertTrue(shared in guide, "Log example differs from the guide")
+        self.assertTrue(fixed[len(shared):] in guide, "Log.__copy__ differs from the guide")
         with tempfile.TemporaryDirectory() as d:
             source = Path(d) / "log.py"
             for text in (shared, fixed):
