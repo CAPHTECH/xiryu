@@ -115,3 +115,29 @@ python3 -B "$p/confirm.py" "$@"
 
 両 diff は空になる。confirm.py は親の失敗と変更後の成功を10行で表示し、
 すべて一致すると終了値0になる。
+
+## M40 での候補の再確認 (#558)
+
+M40 の版では、CLI が `typing` の List、Sequence、MutableSequence と
+`collections` の UserList の継承もたどる。上記のクローンと Python 3.11.17 を使う。
+
+```sh
+python3 -B research/unseen-lists/suggested_bases.py "$w" "$w/py3.11.17/bin/python"
+```
+
+```text
+persistent 0 -> 22 of 44
+psygnal 121 -> 165 of 165
+sqlalchemy 66 -> 110 of 110
+traits 110 -> 110 of 110
+psygnal b0d20570 AssertionError('original after appending to the copy: size or iteration differs from list')
+psygnal cfd3e5bc pass
+```
+
+提案は429行中297行から407行になり、失われた提案はない。cfd3e5bc の修正も、提案された
+shallow_copy だけで識別できる。提案が出ない persistent の2組（4aff22b3、
+d127c962）は、プロジェクト内の互換モジュール `persistent._compat` から UserList を
+読み込む。別の意味の名前を誤ってたどらないよう、この形は対象外とした。
+
+修正を知った上での変更なので、M39 の得点は変えない。M40 以降の版で measure.py を
+実行すると `suggested` の110行だけが保存値と異なる。M39 の再現には M39 の版を使う。
