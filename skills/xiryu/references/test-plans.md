@@ -1094,10 +1094,10 @@ class Batch(list):
 PYTHON
 (
 set -e
-status=0
+code=0
 "$x" test source --api-coverage --compare-list --domain protocol \
-  --source "$w/batch.py" "$p/model.dsl" "$p/obs.toml" >"$w/types.json" || status=$?
-test "$status" = 3
+  --source "$w/batch.py" "$p/model.dsl" "$p/obs.toml" >"$w/types.json" || code=$?
+test "$code" = 3
 jq -e '.test_candidates.list_result_types[]' "$w/types.json"
 )
 ```
@@ -1246,7 +1246,22 @@ that known difference, the only confirmed fix concerned shallow copying,
 which all eight checks missed. M38 replays that fix with
 [check_shallow_copy](#check-that-a-shallow-copy-is-independent) as a
 regression example and leaves the M37 scores unchanged.
-Detection on unseen changes is unknown.
+
+M39 (research/unseen-lists) fixed its sample, checks and scoring before
+opening 39 changes to four classes not used before. Of five confirmed
+fixes, the suggested checks distinguished one and all nine checks run
+without regard to suggestions distinguished two. Both were shallow copy
+fixes. The other eight checks distinguished none. The three misses were
+deletion at an index below the start, assignment of a non-iterable to a
+slice and assignment of an iterator to a slice. No check calls these
+operations. Test index and slice assignment and deletion separately.
+Five fixes are too few to estimate a general detection rate.
+
+One copy fix was missed by the suggestions because its class inherited
+from `typing.MutableSequence`. Bases from `typing` and `UserList` are not
+followed. If such a class has list semantics, a missing entry is no
+evidence. Generate the snippets from a stand-in `class Items(list): pass`,
+review their assumptions and call them with the real class.
 
 ### Structural review
 
