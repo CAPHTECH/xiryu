@@ -282,3 +282,17 @@ def list_comparisons(operations):
                 )
             cases.append(dict(symbol=row["symbol"], assumption=assumption, python=snippet))
     return cases
+
+
+def list_reinitializations(comparisons):
+    """Offer one opt-in reset check per owner with a list comparison."""
+    owners = dict.fromkeys(case["symbol"].rpartition(".")[0] for case in comparisons)
+    assumption = ("make(iterable) builds a fresh mutable sequence from the iterable. "
+                  "Use only if the documented no-argument __init__ resets the "
+                  "existing sequence to empty like list. Use only with a trusted "
+                  "class where repeated initialization has no external side effects.")
+    snippet = _LIST_CHECK % (
+        "check_reinitialize", "[1, 2], (lambda s: s.__init__(),)",
+        "\n        except MemoryError:\n            raise",
+    )
+    return [dict(owner=owner, assumption=assumption, python=snippet) for owner in owners]

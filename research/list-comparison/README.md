@@ -95,3 +95,26 @@ a4c10e97 では3回目の append を外部の監視で止めた際の RuntimeErr
 
 この結果は M33 の得点を変更しない。未見の修正に対する検出率は不明で、
 再初期化、加算、スライスの3件はこの例の対象外。
+
+## M35 での再初期化の再検査 (#545)
+
+reinitialize.py を追加した版で、上記の信頼済み Box のクローンと CPython を使う。
+対象コミットは `git log -1 --diff-filter=A --format=%H -- research/list-comparison/reinitialize.py` で確認できる。
+
+```sh
+python3 -B research/list-comparison/reinitialize.py /tmp/m33-box "$(uv python find 3.11.17)"
+```
+
+親版 e6d83100 から生成した `check_reinitialize` を両版に適用した。
+同じオブジェクトの `__init__()` を引数なしで呼ぶと、親版では元の2要素が
+残る。検査は長さまたは反復結果の不一致を報告し、70794d11 では成功した。
+この組み合わせを確認するとスクリプトは終了値0を返す。
+
+```text
+e6d83100 AssertionError('step 1: size or iteration differs from list')
+70794d11 pass
+```
+
+M34 と合わせて既知の4件中2件を個別の追加検査で再現した。M33 の通常検査の
+得点は変えない。加算とスライスの戻り値の型、引数付きの再初期化、内部の
+メタデータは対象外で、未見の修正に対する検出率は不明。
