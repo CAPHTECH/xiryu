@@ -528,6 +528,129 @@ class ListComparisons(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "initial sequence"):
                     check(lambda values: [], list, exact=True)
 
+    def test_shallow_copy_follows_append_support(self):
+        # #552: copy.copy is not an inventoried operation, so an observed
+        # append cannot cover it. Offer one check per sequence-like owner.
+        from source_review.api_candidates import list_shallow_copies
+        ops = [row(owner + "." + m) for owner in ("Z", "A") for m in ("append", "__len__", "__iter__")]
+        ops += [row("Seen." + m, "OBSERVED") for m in ("append", "__len__", "__getitem__")]
+        ops += [row("Map." + m) for m in ("append", "__len__", "__iter__", "keys")]
+        ops += [row("Bag." + m) for m in ("append", "__len__", "__iter__", "discard")]
+        ops += [row("Fixed." + m) for m in ("__len__", "__iter__", "copy")]
+        ops += [row("Sized.append"), row("Sized.__len__"), row("Loop.append"), row("Loop.__iter__")]
+        ops += [row("append"), row("__len__"), row("__iter__")]
+        before = deepcopy(ops)
+        cases = list_shallow_copies(ops)
+        self.assertEqual(ops, before)
+        self.assertEqual([c["owner"] for c in cases], ["Z", "A", "Seen"])
+        self.assertEqual(list_shallow_copies([]), [])
+        for case in cases:
+            self.assertEqual(set(case), {"owner", "assumption", "python"})
+            for term in ("copy.copy", "independent", "append", "trusted", "limits"):
+                self.assertIn(term, case["assumption"])
+
+    def shallow_copy_check(self):
+        from source_review.api_candidates import list_shallow_copies
+        case, = list_shallow_copies([row("C.append"), row("C.__len__"), row("C.__iter__")])
+        scope = {}
+        exec(case["python"], scope)
+        return scope["check_shallow_copy"]
+
+    def test_shallow_copy_separates_outer_containers(self):
+        # M37 UserList regression: the default copy.copy shares self.data.
+        check = self.shallow_copy_check()
+
+        class Shared:
+            def __init__(self, items):
+                self.data = list(items)
+                self.tags = [[]]
+
+            def __len__(self):
+                return len(self.data)
+
+            def __iter__(self):
+                return iter(self.data)
+
+            def append(self, item):
+                self.data.append(item)
+
+            def copy(self):
+                return type(self)(self.data)
+
+        leaked = "original after appending to the copy"
+        with self.assertRaisesRegex(AssertionError, leaked):
+            check(Shared)
+
+        class Separate(Shared):
+            # x.copy() is another operation. Nested values may stay shared.
+            def __copy__(self):
+                clone = type(self)(self.data)
+                clone.tags = self.tags
+                return clone
+
+            def copy(self):
+                return self
+
+        check(Separate)
+        check(list)
+
+        class Same(Shared):
+            def __copy__(self):
+                return self
+
+        with self.assertRaisesRegex(AssertionError, leaked):
+            check(Same)
+
+    def test_shallow_copy_checks_every_state(self):
+        check = self.shallow_copy_check()
+
+        class Broken(list):
+            clone = False
+
+            def __copy__(self):
+                result = Broken([] if fault == "empty" else self)
+                result.clone = True
+                if fault == "drain":
+                    self.clear()
+                if fault == "memory":
+                    raise MemoryError()
+                return result
+
+            def append(self, item):
+                if fault != "lost":
+                    super().append(9 if fault == "value" else item)
+
+            def __len__(self):
+                return super().__len__() + (fault == "length" and self.clone)
+
+        fault = None
+        check(Broken)
+        for fault, label in (("empty", "copy:"), ("length", "copy:"),
+                             ("drain", "original after copying:"),
+                             ("lost", "copy after appending:"), ("value", "copy after appending:")):
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, "^" + label):
+                check(Broken)
+        fault = "memory"
+        with self.assertRaises(MemoryError):
+            check(Broken)
+        with self.assertRaisesRegex(AssertionError, "^initial sequence:"):
+            check(lambda values: [])
+
+    def test_shallow_copy_bounds_iteration(self):
+        check = self.shallow_copy_check()
+
+        class Endless(list):
+            def __copy__(self):
+                return Endless(self)
+
+            def __iter__(self):
+                yield from super().__iter__()
+                yield 9
+                raise RuntimeError("read beyond first extra element")
+
+        with self.assertRaisesRegex(AssertionError, "^initial sequence:"):
+            check(Endless)
+
     def test_pop_result_and_exception_types(self):
         from source_review.api_candidates import list_comparisons
         case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])

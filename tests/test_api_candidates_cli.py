@@ -232,6 +232,12 @@ class InheritedCli(unittest.TestCase):
                 scope = {}
                 exec(case["python"], scope)
                 scope["check_result_type"](list, list, exact=True)
+            copies = compared["test_candidates"].pop("list_shallow_copies")
+            self.assertEqual([c["owner"] for c in copies], ["Seq"])
+            scope = {}
+            exec(copies[0]["python"], scope)
+            scope["check_shallow_copy"](list)
+            self.assertFalse(any(r["symbol"].endswith(".__copy__") for r in compared["operations"]))
             self.assertEqual(compared, selected)
             self.assertEqual({c["symbol"] for c in cases},
                              {"Seq.extend", "Seq.insert", "Seq.pop", "Seq.reverse"})
@@ -269,6 +275,48 @@ class InheritedCli(unittest.TestCase):
                 scope = {}
                 exec(case["python"], scope)
                 scope["check_result_type"](Batch, Batch, exact=case["symbol"] == "Batch.__getitem__")
+
+    def test_shallow_copy_guide_example(self):
+        # The guide's Log shares its list after copy.copy until __copy__ is added.
+        shared = """class Log:
+    def __init__(self, items=()):
+        self.items = list(items)
+
+    def __len__(self):
+        return len(self.items)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def append(self, item):
+        self.items.append(item)
+"""
+        fixed = shared + """
+    def __copy__(self):
+        return type(self)(self.items)
+"""
+        guide = (REPO / "skills/xiryu/references/test-plans.md").read_text(encoding="utf-8")
+        self.assertIn(shared, guide)
+        self.assertIn(fixed[len(shared):], guide)
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "log.py"
+            for text in (shared, fixed):
+                source.write_text(text)
+                proc = run_xiryu("test", "source", "--domain", "protocol", "--api-coverage",
+                                 "--compare-list", "--source", str(source),
+                                 str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+                self.assertEqual(proc.returncode, 3, proc.stderr)
+                report = json.loads(proc.stdout)
+                self.assertEqual(report["result"], "COVERAGE_INSUFFICIENT")
+                case, = report["test_candidates"]["list_shallow_copies"]
+                self.assertEqual(case["owner"], "Log")
+                scope = {}
+                exec(text + "\n" + case["python"], scope)
+                if text is shared:
+                    with self.assertRaisesRegex(AssertionError, "original after appending to the copy"):
+                        scope["check_shallow_copy"](scope["Log"])
+                else:
+                    scope["check_shallow_copy"](scope["Log"])
 
     def test_unordered_set_pop_is_not_list_pop(self):
         with tempfile.TemporaryDirectory() as d:
