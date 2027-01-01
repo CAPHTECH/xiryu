@@ -197,3 +197,42 @@ class SelectionCli(unittest.TestCase):
                                  [("Items.__getitem__", "sequence"), ("Items.__setitem__", "sequence"),
                                   ("Items.__setitem__", "rejected_slice")])
                 self.assertEqual([c["symbol"] for c in selection["deferred"]], ["Partial.add"])
+
+
+class InheritedCli(unittest.TestCase):
+    def test_opt_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "demo.py"
+            source.write_text("raise RuntimeError()\nclass _Base(list): pass\nclass Seq(_Base):\n    def marker(self): pass\n")
+            args = ("--domain", "protocol", "--source", str(source),
+                    str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            for flag in ("--include-inherited", "--compare-list"):
+                bad = run_xiryu("test", "source", flag, *args)
+                self.assertEqual(bad.returncode, 2)
+                self.assertIn("--api-coverage", bad.stderr)
+
+            def report(*flags):
+                proc = run_xiryu("test", "source", "--api-coverage", *flags, *args)
+                self.assertEqual(proc.returncode, 3, proc.stderr)
+                return json.loads(proc.stdout)
+
+            self.assertEqual([r["symbol"] for r in report()["operations"]], ["Seq.marker"])
+            selected = report("--include-inherited", "--select-checks")
+            compared = report("--compare-list", "--select-checks")
+            cases = compared["test_candidates"].pop("list_comparisons")
+            self.assertEqual(compared, selected)
+            self.assertEqual({c["symbol"] for c in cases},
+                             {"Seq.extend", "Seq.insert", "Seq.pop", "Seq.reverse"})
+            self.assertTrue(all(r["origin"] == "inherited_candidate"
+                                for r in compared["operations"] if r["symbol"] != "Seq.marker"))
+
+    def test_unordered_set_pop_is_not_list_pop(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "containers.py"
+            source.write_text("class Bag(set): pass\nclass Sub(Bag): pass\nclass Ordered(list): pass\n")
+            proc = run_xiryu("test", "source", "--domain", "protocol", "--api-coverage",
+                             "--compare-list", "--source", str(source),
+                             str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            self.assertEqual(proc.returncode, 3, proc.stderr)
+            cases = json.loads(proc.stdout)["test_candidates"]["list_comparisons"]
+            self.assertEqual([c["symbol"] for c in cases if c["symbol"].endswith(".pop")], ["Ordered.pop"])

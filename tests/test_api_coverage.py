@@ -133,3 +133,43 @@ def reset(): ...
                          {"Items.value", "Items.value[setter]", "Items.clear",
                           "Items.purge", "Items.delete"})
         self.assertTrue(all(lines is None for lines in symbols.values()))
+
+
+class InheritedApi(unittest.TestCase):
+    def test_local_and_standard_bases(self):
+        source = """from collections.abc import MutableSequence as Seq
+class _Base:
+    def index(self, item): ...
+    def _hidden(self): ...
+class Middle(_Base):
+    def lookup(self): ...
+class Child(Middle, Seq):
+    def lookup(self): ...
+class Leaf(Child):
+    reverse = None
+class Unrelated(External): pass
+"""
+        plain = api.inventory(source)
+        self.assertNotIn("Child.index", plain)
+        self.assertNotIn("Child.reverse", plain)
+        expanded = api.inventory(source, include_inherited=True)
+        report = api.summarize(expanded, api.bind(expanded, {"go": "input"},
+                               ["Child.index=go", "Leaf.lookup=go"]), [])
+        rows = {row["symbol"]: row for row in report["operations"]}
+        for name in ("Child.index", "Child.reverse", "Middle.index", "Leaf.lookup", "Leaf.index"):
+            self.assertEqual(rows[name]["origin"], "inherited_candidate")
+            self.assertEqual(rows[name]["lines"], [])
+        self.assertEqual(rows["Leaf.lookup"]["status"], "NOT_MEASURED")
+        self.assertEqual(rows["Child.lookup"]["origin"], "source")
+        self.assertEqual(rows["Child.lookup"]["lines"], plain["Child.lookup"])
+        self.assertNotIn("Leaf.reverse", rows)
+        self.assertNotIn("Child._hidden", rows)
+        self.assertNotIn("Unrelated.reverse", rows)
+        self.assertFalse(any(s.startswith("_Base.") for s in rows))
+
+    def test_local_inheritance_only(self):
+        src = "class _Parent:\n    def f(self): pass\nclass C(_Parent): pass\n"
+        with self.assertRaises(ValueError):
+            api.inventory(src)
+        symbols = api.inventory(src, include_inherited=True)
+        self.assertEqual(list(symbols), ["C.f"])

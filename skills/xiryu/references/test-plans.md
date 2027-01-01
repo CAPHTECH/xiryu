@@ -749,7 +749,7 @@ including indirect calls and rejected steps.
 |Status|Interpretation|
 |---|---|
 |UNMODELED|No action matched, even if another action called the symbol.|
-|NOT_MEASURED|Matched without a probe, or a built-in or alias without a distinct Python entry frame.|
+|NOT_MEASURED|Matched without a probe, or a built-in, inherited candidate or alias without a distinct Python entry frame.|
 |UNEXERCISED|No call seen on the associated action, including actions that never ran.|
 |REJECTED_ONLY|Calls on that action occurred only during rejected steps.|
 |OBSERVED|At least one call on that action during an applied step.|
@@ -774,7 +774,7 @@ These have no separate traceable definition in this report. Both branches of
 methods from the review interpreter for direct bases spelled dict, list or
 set, including parameterized forms (`origin=builtin_candidate`, empty lines). A source definition takes
 precedence. Shadowed names and inactive branches can overstate the surface.
-Other inheritance, class aliases, dynamic attributes, re-exports, nested
+By default, other inheritance, class aliases, dynamic attributes, re-exports, nested
 classes, attribute assignments and arbitrary call results such as
 `send = wrap(_send)` can leave gaps. The protocol list excludes e.g.
 `__init__`, `__new__`, `__setattr__` and `__copy__`. A call on another
@@ -954,6 +954,61 @@ If both revisions fail a check, investigate the contract and the observed
 state separately. For example, `copy.copy(x)` and `x.copy()` can behave
 differently. Add direct checks for the actual operation, such as membership
 after pop, positions after extend or reverse, and state after a failed insert.
+
+### Compare inherited operations with list
+
+With `test source --api-coverage`, add `--include-inherited` to look for
+methods inherited from named classes in the same file, including private
+bases, and standard sequence mixins. This is a static inventory. An
+`inherited_candidate` has empty lines. Even a traced call on the base
+cannot identify the receiver as the child. A bound inherited candidate is
+NOT_MEASURED and an unbound one is UNMODELED. The larger inventory can
+change a successful result to COVERAGE_INSUFFICIENT (3).
+
+Add `--compare-list` to include both inherited candidates and
+`--suggest-tests`. Each entry in `test_candidates.list_comparisons`
+contains a symbol, assumption and a Python snippet defining `check(make)`.
+Both options require API coverage (otherwise exit 2). The CLI does not
+import the target or execute generated code. A separately requested probe
+still executes its driver.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+printf 'class _Base(list): pass\nclass Items(_Base): pass\n' >"$w/items.py"
+"$x" test source --api-coverage --compare-list --domain protocol \
+  --source "$w/items.py" "$p/model.dsl" "$p/obs.toml" >"$w/compare.json" || test "$?" = 3
+jq '.test_candidates.list_comparisons[] | {symbol, assumption, python}' "$w/compare.json"
+```
+
+Expect COVERAGE_INSUFFICIENT (3) and four suggestions for Items. Check
+the assumptions and review each snippet before running it separately as
+`check(Items)` in a trusted test. Supply a factory that accepts an iterable
+of distinct integers and returns a fresh collection. Use only operations
+whose documented behavior matches Python list for the example inputs.
+
+- `reverse` checks order after reversal and restoration.
+- `extend` checks state after successive appends of new values.
+- `pop` checks returned values and removal, then attempts an empty pop.
+- `insert` first uses an overflowing index, then a valid insertion.
+
+Targets need a gap, `__len__` and either `__iter__` or `__getitem__` on the
+same class. A visible `keys` excludes mapping-like owners. A visible
+`discard` without `__getitem__` excludes unordered sets. These are name
+heuristics. At each step,
+compare the return value and its type or the exception type. Also compare
+length, order, membership of integers 1 through 4 and positions of present
+items when index is callable, initially and after each step including
+rejection. These inputs do not cover duplicates, all indices, exception
+messages, internal state or external effects.
+
+The inherited scan follows earlier named bases in this file and
+`from collections.abc import Sequence, MutableSequence` (including aliases
+and the legacy collections spelling). It combines candidate names without
+resolving runtime method order. Dynamic definitions, shadowing, branches
+and other imports can give extra or missing candidates. The four M31
+regressions were used to design these checks. General detection is unmeasured.
 
 ### Structural review
 

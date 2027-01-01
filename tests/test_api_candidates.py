@@ -217,3 +217,73 @@ class CheckSelection(unittest.TestCase):
                 ns["check"](factory)
         with self.assertRaises(TypeError):
             ns["check"](WrongError)
+
+
+class ListComparisons(unittest.TestCase):
+    def test_differential_cases(self):
+        from source_review.api_candidates import list_comparisons
+        methods = ("reverse", "extend", "pop", "insert")
+        ops = [row("Demo." + m) for m in (*methods, "__len__", "__iter__", "index")]
+        ops += [row("Other.pop"), row("Demo.clear"), row("reverse"),
+                row("Dict.keys"), row("Dict.pop"), row("Dict.__len__"), row("Dict.__iter__"),
+                row("Seen.pop", "OBSERVED"), row("Seen.__len__"), row("Seen.__iter__")]
+        original = deepcopy(ops)
+        cases = list_comparisons(ops)
+        self.assertEqual(ops, original)
+        self.assertEqual([c["symbol"] for c in cases], ["Demo." + m for m in methods])
+
+        class Reverse(list):
+            def reverse(self):
+                pass
+
+        class Extend(list):
+            def index(self, item):
+                return 0
+
+        class Pop(list):
+            def pop(self):
+                super().pop()
+
+        class Insert(list):
+            dirty = False
+
+            def insert(self, index, value):
+                try:
+                    super().insert(index, value)
+                except OverflowError:
+                    self.dirty = True
+                    raise
+
+            def __contains__(self, item):
+                return self.dirty or super().__contains__(item)
+
+        for case, bad in zip(cases, (Reverse, Extend, Pop, Insert)):
+            with self.subTest(case=case["symbol"]):
+                self.assertTrue(case["assumption"])
+                self.assertNotIn("Demo", case["python"])
+                scope = {}
+                exec(case["python"], scope)
+                scope["check"](list)
+                with self.assertRaises(AssertionError):
+                    scope["check"](bad)
+
+    def test_pop_result_and_exception_types(self):
+        from source_review.api_candidates import list_comparisons
+        case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])
+        scope = {}
+        exec(case["python"], scope)
+
+        class Boolean(list):
+            def pop(self):
+                value = super().pop()
+                return True if value == 1 else value
+
+        class Empty(list):
+            def pop(self):
+                if not self:
+                    raise ValueError()
+                return super().pop()
+
+        for factory, step in ((Boolean, 2), (Empty, 3)):
+            with self.subTest(factory=factory), self.assertRaisesRegex(AssertionError, f"step {step}"):
+                scope["check"](factory)
