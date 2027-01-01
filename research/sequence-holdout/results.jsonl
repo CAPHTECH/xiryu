@@ -1,0 +1,36 @@
+{"fix": "1764dddad64e7634e3a4c4747ec8a91d287dd64b", "version": "parent", "symbol": "SortedList.__getitem__", "result": "ValueError('math domain error')"}
+{"fix": "1764dddad64e7634e3a4c4747ec8a91d287dd64b", "version": "fix", "symbol": "SortedList.__getitem__", "result": "pass"}
+{"fix": "367c64a06f86f1eb60f2c331c3b13a3de32977b9", "version": "parent", "symbol": "SortedList.__setitem__", "result": "AssertionError('membership or iteration disagrees with replacement')"}
+{"fix": "367c64a06f86f1eb60f2c331c3b13a3de32977b9", "version": "fix", "symbol": "SortedList.__setitem__", "result": "pass"}
+{"fix": "970f93fbc5c98d24c0b5ace481ce91a1286ad078", "version": "parent", "symbol": "SortedList.add", "result": "AssertionError('unexpected contents after adding to a copy')"}
+{"fix": "970f93fbc5c98d24c0b5ace481ce91a1286ad078", "version": "fix", "symbol": "SortedList.add", "result": "pass"}
+{"fix": "0962877bd76362c65f502f970c56b07bb91849e1", "version": "parent", "symbol": "SortedSet.__getitem__", "result": "setup_error"}
+{"fix": "0962877bd76362c65f502f970c56b07bb91849e1", "version": "parent", "symbol": "SortedSet.add", "result": "setup_error"}
+{"fix": "0962877bd76362c65f502f970c56b07bb91849e1", "version": "parent", "symbol": "SortedSet.discard", "result": "setup_error"}
+{"fix": "0962877bd76362c65f502f970c56b07bb91849e1", "version": "fix", "symbol": "SortedSet.__getitem__", "result": "setup_error"}
+{"fix": "0962877bd76362c65f502f970c56b07bb91849e1", "version": "fix", "symbol": "SortedSet.add", "result": "setup_error"}
+{"fix": "0962877bd76362c65f502f970c56b07bb91849e1", "version": "fix", "symbol": "SortedSet.discard", "result": "setup_error"}
+{"fix": "1c6a43a5f3d85b0d655dcff2210e4a4587b89cb3", "version": "parent", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "1c6a43a5f3d85b0d655dcff2210e4a4587b89cb3", "version": "parent", "symbol": "SortedSet.add", "result": "pass"}
+{"fix": "1c6a43a5f3d85b0d655dcff2210e4a4587b89cb3", "version": "parent", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "1c6a43a5f3d85b0d655dcff2210e4a4587b89cb3", "version": "fix", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "1c6a43a5f3d85b0d655dcff2210e4a4587b89cb3", "version": "fix", "symbol": "SortedSet.add", "result": "pass"}
+{"fix": "1c6a43a5f3d85b0d655dcff2210e4a4587b89cb3", "version": "fix", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "8100a8f518935bdeb936d62de26b00ad58304327", "version": "parent", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "8100a8f518935bdeb936d62de26b00ad58304327", "version": "parent", "symbol": "SortedSet.add", "result": "AssertionError('unexpected contents after adding to a copy')"}
+{"fix": "8100a8f518935bdeb936d62de26b00ad58304327", "version": "parent", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "8100a8f518935bdeb936d62de26b00ad58304327", "version": "fix", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "8100a8f518935bdeb936d62de26b00ad58304327", "version": "fix", "symbol": "SortedSet.add", "result": "AssertionError('unexpected contents after adding to a copy')"}
+{"fix": "8100a8f518935bdeb936d62de26b00ad58304327", "version": "fix", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20", "version": "parent", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20", "version": "parent", "symbol": "SortedSet.add", "result": "pass"}
+{"fix": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20", "version": "parent", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20", "version": "fix", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20", "version": "fix", "symbol": "SortedSet.add", "result": "pass"}
+{"fix": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20", "version": "fix", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "e53123e478d151bfc573b6e4b329dd534b2764b6", "version": "parent", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "e53123e478d151bfc573b6e4b329dd534b2764b6", "version": "parent", "symbol": "SortedSet.add", "result": "pass"}
+{"fix": "e53123e478d151bfc573b6e4b329dd534b2764b6", "version": "parent", "symbol": "SortedSet.discard", "result": "pass"}
+{"fix": "e53123e478d151bfc573b6e4b329dd534b2764b6", "version": "fix", "symbol": "SortedSet.__getitem__", "result": "pass"}
+{"fix": "e53123e478d151bfc573b6e4b329dd534b2764b6", "version": "fix", "symbol": "SortedSet.add", "result": "pass"}
+{"fix": "e53123e478d151bfc573b6e4b329dd534b2764b6", "version": "fix", "symbol": "SortedSet.discard", "result": "pass"}

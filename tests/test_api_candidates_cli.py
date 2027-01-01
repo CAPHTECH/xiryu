@@ -158,3 +158,19 @@ class SequenceCli(unittest.TestCase):
                 case, = report["test_candidates"].pop("sequences")
                 self.assertEqual(case["symbol"], "Items.add")
                 self.assertEqual(report, json.loads(old.stdout))
+
+    def test_inherited_guide_and_previous_abbreviations(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "bag.py"
+            source.write_text("class Bag(set): pass\n")
+            args = ("--api-coverage", "--domain", "protocol", "--source", str(source),
+                    str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            proc = run_xiryu("test", "source", "--suggest-sequences", *args)
+            self.assertEqual(proc.returncode, 3, proc.stderr)
+            expected = json.loads(proc.stdout)
+            cases = expected["test_candidates"].pop("sequences")
+            self.assertEqual([case["symbol"] for case in cases], ["Bag.add", "Bag.discard"])
+            for flag in ("--su", "--suggest", "--suggest-"):
+                old = run_xiryu("test", "source", flag, *args)
+                self.assertEqual(old.returncode, 3, old.stderr)
+                self.assertEqual(json.loads(old.stdout), expected)

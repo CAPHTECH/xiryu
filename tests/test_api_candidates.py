@@ -132,3 +132,19 @@ class SequenceCandidates(unittest.TestCase):
                 ns["check"](good)
                 with self.assertRaises(AssertionError):
                     ns["check"](bad)
+
+    def test_index_boundaries(self):
+        from source_review.api_candidates import sequences
+        case, = sequences([row("Seq.__getitem__")])
+        ns = {}
+        exec(case["python"], ns)
+        for size, index in ((0, 0), (0, -1), (1, 0), (2, -1), (999, 998),
+                            (1000, -1001), (1001, 1001)):
+            class Fault(list):
+                def __getitem__(self, key):
+                    if len(self) == size and key == index:
+                        return -1
+                    return super().__getitem__(key)
+
+            with self.subTest(size=size, index=index), self.assertRaises(AssertionError):
+                ns["check"](Fault)

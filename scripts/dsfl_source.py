@@ -194,6 +194,9 @@ def main():
                         "--operation SYMBOL=ACTION binds without filtering")
     p.add_argument("--suggest-tests", action="store_true",
                    help="add review-only test candidates and reachable replay cases to --api-coverage")
+    # Previously unambiguous argparse prefixes of --suggest-tests.
+    p.add_argument("--su", "--sug", "--sugg", "--sugge", "--sugges", "--suggest", "--suggest-",
+                   dest="suggest_tests", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--suggest-sequences", action="store_true",
                    help="include review-only Python operation sequences (implies --suggest-tests, requires --api-coverage)")
     p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")

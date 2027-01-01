@@ -853,6 +853,46 @@ This comparison covers only the sampled submit and its projected effects.
 CONFORMS cannot establish that a specific Python symbol ran. Recheck the
 binding and run an explicit probe to measure dispatch after a change.
 
+### Collection boundaries and follow-up operations
+
+Use `--suggest-sequences` with `test source --api-coverage` to include
+`--suggest-tests` and add `test_candidates.sequences`. It is an input
+error (2) without API coverage. This option leaves the verdict and replay
+plan unchanged. Generation does not execute the checks or the source.
+An explicit probe still runs its driver.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+printf 'class Bag(set): pass\n' >"$w/bag.py"
+"$x" test source --api-coverage --suggest-sequences --domain protocol \
+  --source "$w/bag.py" "$p/model.dsl" "$p/obs.toml" >"$w/bag.json" || test "$?" = 3
+jq '.test_candidates.sequences[] | {symbol, assumption, python}' "$w/bag.json"
+```
+
+Expect COVERAGE_INSUFFICIENT (3) and two sequence suggestions for
+`Bag.add` and `Bag.discard`. Each snippet defines `check(make)`. After
+reviewing a snippet, copy it into a trusted test and call `check(Bag)`
+with the class in scope. The factory must build a fresh collection from
+an iterable. In contrast, the single-operation examples in `items` take
+a prepared instance. Never execute arbitrary report text automatically.
+
+For uncovered methods the four fixed cases check:
+
+- `__getitem__` checks endpoints, negative and invalid indices at sizes
+  0, 1, 2, 999, 1000, 1001 and 1500, plus position 1200 at size 1500.
+- `__setitem__` replaces a singleton value and checks membership and iteration.
+- `add` updates a shallow copy and checks both collections.
+- `discard` removes an absent, present and then already removed value.
+
+Matching uses method names. Review the actual contract, especially for
+collections with extra methods. Unsupported or already observed operations
+produce no sequence. These finite examples cannot establish coverage,
+correctness on other sizes, or rollback after a rejected update. In M29
+the selected checks missed both confirmed SortedSet fixes. A later check
+of indexed assignment exposed one of them (research/sequence-holdout).
+
 ### Structural review
 
 Use this when actions may be missing or an abstraction merges materially different states.
