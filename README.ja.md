@@ -44,7 +44,7 @@
 - **実装の確認:** 実行ログを `trace check --domain` で照合し、再現確認した不具合は固定の `conformance --plan` 回帰テスト（[テストランナー用 SDK](sdk/README.md) で pytest / Vitest / Jest / cargo test / Swift Testing / JUnit 5 / Go から実行可）として残します。別実装や標準ライブラリがある場合は差分照合を使います。
 - **モデルを書かないケース:** 単純な計算・変換、状態を持たない処理、正解にできる既存実装がすでにある処理では DSFL を生成せず（モデルを書かず）、境界値の通常テストや差分照合を優先します。
 - **任意・探索/研究用の `xiryu test` ツール群:** `test plan`・`test source`・`test diagnose`・`test rank`・`test triage`・`test mutate` は、テスト不足や変異を調べる探索的ワークフローです（[`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md)・[`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md)）。CI の標準ゲートにはせず、提案は必ず再生と人間確認を経た仮説として扱ってください。
-- [Python 公開 API の照合](skills/xiryu/references/test-plans.md#python-api-coverage)は `xiryu test source --api-coverage` でモデルに対応しない候補を列挙します。明示的にプローブを実行すると呼び出しの不足も確認できます。要確認は終了値3。呼び出しだけで動作の正しさは判断できません。[`--suggest-tests`](skills/xiryu/references/test-plans.md#suggest-tests-for-api-gaps) を付けると、再生用の固定プランや前提付きの Python テスト例を提案します。`--suggest-sequences` ではコレクションの境界値や更新後の状態も検査候補に加えます。
+- [Python 公開 API の照合](skills/xiryu/references/test-plans.md#python-api-coverage)は `xiryu test source --api-coverage` でモデルに対応しない候補を列挙します。明示的にプローブを実行すると呼び出しの不足も確認できます。要確認は終了値3。呼び出しだけで動作の正しさは判断できません。[`--suggest-tests`](skills/xiryu/references/test-plans.md#suggest-tests-for-api-gaps) を付けると、再生用の固定プランや前提付きの Python テスト例を提案します。`--suggest-sequences` ではコレクションの境界値や更新後の状態も検査候補に加えます。[`--select-checks`](skills/xiryu/references/test-plans.md#select-checks-from-the-api) は公開 API を基に候補を絞り、スライス代入が拒否された後の状態を調べる検査も提案します。
 
 ---
 

@@ -191,6 +191,10 @@ class CheckSelection(unittest.TestCase):
             def __contains__(self, key):
                 return False if self.failed else super().__contains__(key)
 
+        class InvalidStart(Ordered):
+            def __contains__(self, key):
+                return self.failed and super().__contains__(key)
+
         class Phantom(Ordered):
             def __contains__(self, key):
                 return self.failed or super().__contains__(key)
@@ -208,7 +212,7 @@ class CheckSelection(unittest.TestCase):
                 raise TypeError("wrong exception")
 
         ns["check"](Ordered)
-        for factory in (LostMember, Phantom, WrongSize, Reordered, list):
+        for factory in (InvalidStart, LostMember, Phantom, WrongSize, Reordered, list):
             with self.subTest(factory=factory), self.assertRaises(AssertionError):
                 ns["check"](factory)
         with self.assertRaises(TypeError):
