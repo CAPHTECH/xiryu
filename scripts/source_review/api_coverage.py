@@ -59,18 +59,19 @@ def _imported_bases(node):
     def methods(classes):
         return set().union(*map(_concrete_methods, classes))
 
-    if isinstance(node, ast.ImportFrom):
-        provided = {} if node.level else _PROVIDERS.get(node.module, {})
-        for item in node.names:
-            if item.name in provided:
-                yield item.asname or item.name, methods(provided[item.name])
+    from_module = isinstance(node, ast.ImportFrom)
+    if from_module and node.level:
         return
     for item in node.names:
+        imported = f"{node.module}.{item.name}" if from_module else item.name
+        bound = item.asname or item.name
+        if not from_module and not item.asname:
+            imported = bound = item.name.partition(".")[0]  # import a.b binds a
         for module, provided in _PROVIDERS.items():
-            # Without an alias, import a.b binds a.
-            if module == item.name if item.asname else module.split(".")[0] == item.name.split(".")[0]:
-                for name, classes in provided.items():
-                    yield f"{item.asname or module}.{name}", methods(classes)
+            for name, classes in provided.items():
+                target = f"{module}.{name}"
+                if target == imported or target.startswith(imported + "."):
+                    yield bound + target[len(imported):], methods(classes)
 
 
 def _method_name(node):

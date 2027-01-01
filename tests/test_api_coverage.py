@@ -179,6 +179,9 @@ class Unrelated(External): pass
         sequence = methods("from collections.abc import MutableSequence\nclass C" + body % "MutableSequence")
         userlist = methods("from collections import UserList\nclass C" + body % "UserList")
         self.assertLessEqual({"append", "pop", "copy", "sort", "__len__", "__getitem__", "__iter__"}, userlist)
+        self.assertIn("__radd__", userlist)
+        self.assertLessEqual({"append", "pop", "index", "count", "__iter__", "__contains__"}, sequence)
+        self.assertNotIn("sort", sequence)
         for header, base, expected in (
             ("from typing import List", "List", builtin),
             ("from typing import List as L, TypeVar", "L[int]", builtin),
@@ -188,7 +191,11 @@ class Unrelated(External): pass
             ("import collections.abc", "collections.abc.MutableSequence", sequence),
             ("import collections", "collections.abc.MutableSequence", sequence),
             ("import collections.abc as cabc", "cabc.MutableSequence", sequence),
+            ("import collections as c", "c.abc.MutableSequence", sequence),
+            ("from collections import abc", "abc.MutableSequence[int]", sequence),
+            ("from collections import abc as cabc", "cabc.MutableSequence", sequence),
             ("import collections", "collections.UserList", userlist),
+            ("import collections as c", "c.UserList", userlist),
             ("import collections.abc", "collections.UserList", userlist),
             ("from collections import UserList as U", "U", userlist),
         ):
@@ -211,6 +218,13 @@ class Unrelated(External): pass
             ("import project.typing", "project.typing.List"),
             ("import typing as t", "typing.List"),
             ("import typing", "other.typing.List"),
+            ("from typing import List", "project.List"),
+            ("import project", "project.list"),
+            ("import collections.abc as cabc", "cabc.UserList"),
+            ("import collections.abc as cabc", "collections.abc.MutableSequence"),
+            ("from project import abc", "abc.MutableSequence"),
+            ("class Other:\n    from typing import List", "List"),
+            ("from typing import List\nclass List: pass", "List"),
             ("", "typing.List"),
         ):
             with self.subTest(header=header, base=base):

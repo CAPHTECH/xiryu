@@ -1233,8 +1233,9 @@ The inherited scan follows earlier named bases in this file, built-in
 | `typing` | `Sequence`, `MutableSequence`, `List` |
 | `collections` | `UserList` |
 
-Subscripts such as `List[int]`, import aliases and qualified names after
-`import typing` or `import collections` also work. Names re-exported by a
+Subscripts such as `List[int]`, import aliases and qualified names such as
+`typing.List`, `collections.UserList` or `abc.MutableSequence` after
+`from collections import abc` also work. Names re-exported by a
 project module, such as `from project._compat import UserList`, are not
 followed. Without `--include-inherited` or `--compare-list` the inventory
 ignores these imports. With them, more visible operations can turn CALLS_OBSERVED (0) into

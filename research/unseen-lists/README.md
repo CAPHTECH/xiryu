@@ -119,7 +119,8 @@ python3 -B "$p/confirm.py" "$@"
 ## M40 での候補の再確認 (#558)
 
 M40 の版では、CLI が `typing` の List、Sequence、MutableSequence と
-`collections` の UserList の継承もたどる。上記のクローンと Python 3.11.17 を使う。
+`collections` の UserList の継承もたどる。上の再現手順で作った作業ディレクトリ
+（クローンと Python 3.11.17 の環境）のパスを `w` に入れて実行する。
 
 ```sh
 python3 -B research/unseen-lists/suggested_bases.py "$w" "$w/py3.11.17/bin/python"
