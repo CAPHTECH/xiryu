@@ -1008,7 +1008,16 @@ The inherited scan follows earlier named bases in this file and
 and the legacy collections spelling). It combines candidate names without
 resolving runtime method order. Dynamic definitions, shadowing, branches
 and other imports can give extra or missing candidates. The four M31
-regressions were used to design these checks. General detection is unmeasured.
+regressions were used to design these checks. The general detection rate is unknown.
+
+In M33 (research/list-comparison), all four examples passed on both
+sides of 47 changes to FrozenList and BoxList. They missed all four
+confirmed BoxList fixes. One direct control exercised a generated method by extending
+a list with itself. The example passes a different list. The others
+concerned reinitialization and the result classes of addition and slicing.
+Check those contracts separately. A subclass may promise to return its
+own type even when the built-in list returns a plain list. Use bounded
+observation if a self-extension could keep appending indefinitely.
 
 ### Structural review
 
