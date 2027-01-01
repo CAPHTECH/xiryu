@@ -980,10 +980,11 @@ printf 'class _Base(list): pass\nclass Items(_Base): pass\n' >"$w/items.py"
 "$x" test source --api-coverage --compare-list --domain protocol \
   --source "$w/items.py" "$p/model.dsl" "$p/obs.toml" >"$w/compare.json" || test "$?" = 3
 jq '.test_candidates.list_comparisons[] | {symbol, assumption, python}' "$w/compare.json"
+jq '.test_candidates.list_reinitializations[]' "$w/compare.json"
 ```
 
-Expect COVERAGE_INSUFFICIENT (3) and four suggestions for Items. Check
-the assumptions and review each snippet before running it separately as
+Expect COVERAGE_INSUFFICIENT (3) and four entries in `list_comparisons` for Items. Check
+the assumptions and review each of those four snippets before running it as
 `check(Items)` in a trusted test. Supply a factory that accepts an iterable
 of distinct integers and returns a fresh collection. Use only operations
 whose documented behavior matches Python list for the example inputs.
@@ -1033,6 +1034,40 @@ The call should return normally. It compares `x.extend(x)` starting from
 If available, index must report the first occurrence. An AssertionError
 reports a mismatch under these assumptions.
 
+#### Check reinitialization on the same object
+
+With `--compare-list`, `test_candidates.list_reinitializations` contains
+one entry per class represented in `list_comparisons`, in first appearance
+order. Without comparisons the array is empty, for example when all
+relevant operations have already been observed. An empty array provides
+no evidence about reinitialization. Each entry has `owner`,
+`assumption` and `python`. This suggestion does not add `__init__` to
+the API inventory or change the coverage verdict.
+
+Use it only when the class promises that calling `__init__()` again with
+no arguments clears its contents. Repeating initialization can reopen files
+or register callbacks twice. Use only trusted classes without external
+side effects during initialization. Review the generated code and the
+contract before running the example below with the Items files above.
+
+```bash
+(
+set -eo pipefail
+cat "$w/items.py" >"$w/reset.py"
+jq -er '.test_candidates.list_reinitializations[] | select(.owner == "Items") | .python' "$w/compare.json" >>"$w/reset.py"
+echo 'check_reinitialize(Items)' >>"$w/reset.py"
+python3 -I -S -B "$w/reset.py"
+)
+```
+
+Expect exit 0 and no output. The check constructs one fresh instance
+from `[1, 2]`, verifies its initial state, calls `x.__init__()` on that
+instance and compares against list. It expects a None return, zero length,
+empty iteration and no membership for 1 through 4. An AssertionError
+indicates a mismatch under these assumptions. Required arguments or a
+different reset contract make the example inapplicable. This does not test
+reinitialization from another iterable, private metadata or external effects.
+
 The inherited scan follows earlier named bases in this file and
 `from collections.abc import Sequence, MutableSequence` (including aliases
 and the legacy collections spelling). It combines candidate names without
@@ -1043,8 +1078,9 @@ regressions were used to design these checks. The general detection rate is unkn
 In M33 (research/list-comparison), the four ordinary examples passed on
 both sides of 47 changes to FrozenList and BoxList. They missed all four
 confirmed BoxList fixes. M34 uses the known self-extension case as a
-regression with an external bound on append calls. Check reinitialization
-and the result classes of addition and slicing separately. A subclass may
+regression with an external bound on append calls. M35 replays the known
+reinitialization fix separately. The result classes of addition and
+slicing still require separate review. A subclass may
 promise to return its own type even when list returns a plain list.
 
 ### Structural review

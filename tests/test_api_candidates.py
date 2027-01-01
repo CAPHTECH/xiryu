@@ -344,6 +344,83 @@ class ListComparisons(unittest.TestCase):
         with self.assertRaises(MemoryError):
             check(Exhausted)
 
+    def test_reinitialize_once_per_comparison_owner(self):
+        # #545: derive owners from eligible comparisons, never from __init__
+        # inventory or an observed-only class. Preserve first occurrence.
+        from source_review.api_candidates import list_comparisons, list_reinitializations
+        ops = [row(owner + "." + m) for owner in ("Z", "A", "Seen", "Dict")
+               for m in ("__len__", "__iter__")]
+        ops += [row("Z.pop"), row("A.reverse"), row("Z.extend"), row("Dict.keys"),
+                row("Dict.pop"), row("Seen.pop", "OBSERVED"), row("Partial.insert")]
+        comparisons = list_comparisons(ops)
+        before = deepcopy(comparisons)
+        cases = list_reinitializations(comparisons)
+        self.assertEqual(comparisons, before)
+        self.assertEqual([c["owner"] for c in cases], ["Z", "A"])
+        self.assertEqual(list_reinitializations([]), [])
+        for case in cases:
+            self.assertEqual(set(case), {"owner", "assumption", "python"})
+            self.assertIn("__init__", case["assumption"])
+            self.assertIn("side effects", case["assumption"])
+            scope = {}
+            exec(case["python"], scope)
+            scope["check_reinitialize"](list)
+
+    def test_reinitialize_checks_same_instance_and_empty_state(self):
+        # M33 BoxList regression: list.__init__() clears an existing list
+        # and returns None. Constructing another list cannot test this.
+        from source_review.api_candidates import list_reinitializations
+        case, = list_reinitializations([{"symbol": "C.pop"}])
+        scope = {}
+        exec(case["python"], scope)
+        check = scope["check_reinitialize"]
+        calls = []
+
+        class Sequence(list):
+            def __init__(self, *args):
+                calls.append((id(self), args, list(self)))
+                super().__init__(*args)
+
+        check(Sequence)
+        self.assertEqual(calls, [(calls[0][0], ([1, 2],), []), (calls[0][0], (), [1, 2])])
+
+        class Broken(list):
+            def __init__(self, *args):
+                if args:
+                    return super().__init__(*args)
+                if fault == "stale":
+                    return
+                self.clear()
+                if fault == "reject":
+                    raise TypeError()
+                if fault == "memory":
+                    raise MemoryError()
+                if fault == "return":
+                    return False
+
+            def __iter__(self):
+                if fault == "iteration" and not self:
+                    return iter([1, 2])
+                return super().__iter__()
+
+            def __contains__(self, item):
+                return (fault == "membership" and item == 1) or super().__contains__(item)
+
+            def __len__(self):
+                size = super().__len__()
+                return 2 if not size and fault == "length" else size
+
+        fault = None
+        check(Broken)
+        for fault in ("stale", "reject", "return", "membership", "length", "iteration"):
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, "step 1:"):
+                check(Broken)
+        fault = "memory"
+        with self.assertRaises(MemoryError):
+            check(Broken)
+        with self.assertRaisesRegex(AssertionError, "step 0:"):
+            check(lambda values: [])
+
     def test_pop_result_and_exception_types(self):
         from source_review.api_candidates import list_comparisons
         case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])

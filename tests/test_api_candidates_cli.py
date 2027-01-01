@@ -220,6 +220,12 @@ class InheritedCli(unittest.TestCase):
             selected = report("--include-inherited", "--select-checks")
             compared = report("--compare-list", "--select-checks")
             cases = compared["test_candidates"].pop("list_comparisons")
+            resets = compared["test_candidates"].pop("list_reinitializations")
+            self.assertEqual([c["owner"] for c in resets], ["Seq"])
+            scope = {}
+            exec(resets[0]["python"], scope)
+            scope["check_reinitialize"](list)
+            self.assertFalse(any(r["symbol"].endswith(".__init__") for r in compared["operations"]))
             self.assertEqual(compared, selected)
             self.assertEqual({c["symbol"] for c in cases},
                              {"Seq.extend", "Seq.insert", "Seq.pop", "Seq.reverse"})

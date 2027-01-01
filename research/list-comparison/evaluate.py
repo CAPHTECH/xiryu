@@ -41,7 +41,7 @@ def archive(repo, revision, package, dest):
         files.extractall(dest, filter="data")
 
 
-def candidates(source):
+def comparison_report(source):
     result = subprocess.run(
         [CLI, "test", "source", "--api-coverage", "--compare-list", "--domain", "protocol",
          "--source", source, MODEL / "model.dsl", MODEL / "obs.toml"],
@@ -51,6 +51,11 @@ def candidates(source):
     report = json.loads(result.stdout)
     if report["result"] != "COVERAGE_INSUFFICIENT":
         raise ValueError(report["result"])
+    return report
+
+
+def candidates(source):
+    report = comparison_report(source)
     cases = report["test_candidates"]["list_comparisons"]
     if cases != list_comparisons(report["operations"]):
         raise ValueError("unexpected comparison templates")
