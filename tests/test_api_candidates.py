@@ -266,3 +266,24 @@ class ListComparisons(unittest.TestCase):
                 scope["check"](list)
                 with self.assertRaises(AssertionError):
                     scope["check"](bad)
+
+    def test_pop_result_and_exception_types(self):
+        from source_review.api_candidates import list_comparisons
+        case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])
+        scope = {}
+        exec(case["python"], scope)
+
+        class Boolean(list):
+            def pop(self):
+                value = super().pop()
+                return True if value == 1 else value
+
+        class Empty(list):
+            def pop(self):
+                if not self:
+                    raise ValueError()
+                return super().pop()
+
+        for factory, step in ((Boolean, 2), (Empty, 3)):
+            with self.subTest(factory=factory), self.assertRaisesRegex(AssertionError, f"step {step}"):
+                scope["check"](factory)

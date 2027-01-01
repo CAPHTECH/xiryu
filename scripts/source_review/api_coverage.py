@@ -1,5 +1,6 @@
 """Pure Python API inventory and evidence classification for #527."""
 import ast
+from collections.abc import MutableSequence, Sequence
 
 
 _PROTOCOLS = {
@@ -19,27 +20,28 @@ _PROTOCOLS = {
 
 
 _BUILTINS = {"dict": dict, "list": list, "set": set}
+_SEQUENCES = {"Sequence": Sequence, "MutableSequence": MutableSequence}
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+class _Inherited(list):
+    """An empty line list that distinguishes inheritance from a direct builtin."""
 
 
 def _public_method(name):
     return not name.startswith("_") or name in _PROTOCOLS
 
 
-def _builtin_candidates(node):
-    for base in node.bases:
-        if isinstance(base, ast.Subscript):
-            base = base.value
-        if isinstance(base, ast.Name) and base.id in _BUILTINS:
-            for name, member in vars(_BUILTINS[base.id]).items():
-                if _public_method(name) and callable(member):
-                    yield f"{node.name}.{name}"
+def _concrete_methods(cls):
+    return {name for name, member in vars(cls).items()
+            if _public_method(name) and callable(member)
+            and not getattr(member, "__isabstractmethod__", False)}
 
 
 def _definitions(scope):
     """Expand compound statements, stopping at each new lexical scope."""
     for node in ast.iter_child_nodes(scope):
-        if isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign)):
+        if isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign, ast.ImportFrom)):
             yield node
         elif not isinstance(node, ast.expr):
             yield from _definitions(node)
@@ -66,10 +68,11 @@ def _assignment_suffixes(value, known):
     return ()
 
 
-def inventory(text, *, driver=True):
-    """Map symbols to first lines, [] for builtin candidates, None for aliases."""
+def inventory(text, *, driver=True, include_inherited=False):
+    """Map symbols to first lines, [] for base candidates, None for aliases."""
     symbols = {}
     aliases = set()
+    bases = {}
 
     def collect(scope, prefix=""):
         def public(name):
@@ -78,17 +81,43 @@ def inventory(text, *, driver=True):
             return not name.startswith("_") and not (driver and name in {"step", "reset", "snapshot"})
 
         known = {}
+        methods = set()
         for node in _definitions(scope):
-            if isinstance(node, ast.ClassDef):
-                if prefix or node.name.startswith("_"):
+            if isinstance(node, ast.ImportFrom):
+                if include_inherited and not prefix and not node.level and node.module in {
+                        "collections", "collections.abc"}:
+                    for item in node.names:
+                        if item.name in _SEQUENCES:
+                            bases[item.asname or item.name] = (
+                                _concrete_methods(Sequence) | _concrete_methods(_SEQUENCES[item.name]))
+            elif isinstance(node, ast.ClassDef):
+                if prefix or (node.name.startswith("_") and not include_inherited):
                     continue
-                for candidate in _builtin_candidates(node):
-                    symbols.setdefault(candidate, [])
-                collect(node, f"{node.name}.")
+                owner = f"{node.name}."
+                declared, surface = collect(node, owner)
+                for base in node.bases:
+                    if isinstance(base, ast.Subscript):
+                        base = base.value
+                    if not isinstance(base, ast.Name):
+                        continue
+                    if base.id in bases:
+                        candidates = bases[base.id]
+                    elif base.id in _BUILTINS:
+                        candidates = _concrete_methods(_BUILTINS[base.id])
+                    else:
+                        continue
+                    for method in candidates:
+                        if include_inherited and method.partition("[")[0] in declared:
+                            continue
+                        surface.add(method)
+                        symbols.setdefault(owner + method, _Inherited() if base.id in bases else [])
+                if include_inherited:
+                    bases[node.name] = surface
             elif isinstance(node, _FUNCTIONS):
                 known[node.name] = ("",)
                 if public(node.name):
                     name = _method_name(node) if prefix else node.name
+                    methods.add(name)
                     first = node.decorator_list[0] if node.decorator_list else node
                     symbols.setdefault(prefix + name, []).append(first.lineno)
             elif node.value is not None:
@@ -98,12 +127,16 @@ def inventory(text, *, driver=True):
                     if isinstance(target, ast.Name):
                         known[target.id] = suffixes
                         if public(target.id):
+                            methods.update(target.id + suffix for suffix in suffixes)
                             aliases.update(prefix + target.id + suffix for suffix in suffixes)
+        return known, methods
 
     collect(ast.parse(text))
     for alias in aliases:
         if not symbols.get(alias):
             symbols[alias] = None
+    if include_inherited:
+        symbols = {name: lines for name, lines in symbols.items() if not name.startswith("_")}
     if not symbols:
         raise ValueError("no public Python operations found")
     return {name: sorted(lines) if lines else lines for name, lines in sorted(symbols.items())}
@@ -159,6 +192,8 @@ def summarize(symbols, bindings, traces):
         origin = "source" if lines else "builtin_candidate"
         if lines is None:
             origin = "alias_candidate"
+        elif isinstance(lines, _Inherited):
+            origin = "inherited_candidate"
         if action is None:
             status = "UNMODELED"
         elif traces is None or not lines:

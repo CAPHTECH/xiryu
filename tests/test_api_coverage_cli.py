@@ -143,3 +143,22 @@ def step(action):
         rows = self.scan("--driver", str(driver), "--structure", "--probe-python", sys.executable,
                          "--operation", "reset=submit", result="REVIEW_REQUIRED")
         self.assertEqual(rows["reset"]["status"], "OBSERVED")
+
+    def test_inherited_call_does_not_identify_receiver(self):
+        self.source.write_text("""class Parent:
+    def submit(self): pass
+class Child(Parent): pass
+def reset(): pass
+def snapshot(): return {"saved": True}
+def step(action):
+    Child().submit()
+    return "applied", None
+""")
+        flags = ("--driver", str(self.source), "--structure", "--probe-python", sys.executable)
+        plain = self.scan(*flags, result="REVIEW_REQUIRED")
+        self.assertEqual(list(plain), ["Parent.submit"])
+        rows = self.scan(*flags, "--include-inherited")
+        self.assertEqual(rows["Parent.submit"]["status"], "OBSERVED")
+        self.assertEqual(rows["Child.submit"]["origin"], "inherited_candidate")
+        self.assertEqual(rows["Child.submit"]["status"], "NOT_MEASURED")
+        self.assertEqual(rows["Child.submit"]["observed_via"], [])

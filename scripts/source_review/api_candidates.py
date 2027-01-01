@@ -175,12 +175,17 @@ _REJECTED_SLICE = {
 }
 
 
-def select_checks(operations):
-    """Filter review candidates by same-owner method names, including observed support."""
+def _methods_by_owner(operations):
     methods = {}
     for row in operations:
         owner, _, method = row["symbol"].rpartition(".")
         methods.setdefault(owner, set()).add(method)
+    return methods
+
+
+def select_checks(operations):
+    """Filter review candidates by same-owner method names, including observed support."""
+    methods = _methods_by_owner(operations)
 
     selected, deferred = [], []
     for case in sequences(operations):
@@ -204,3 +209,67 @@ def select_checks(operations):
             else:
                 selected.append(candidate)
     return dict(selected=selected, deferred=deferred)
+
+
+_LIST_STEPS = {
+    "reverse": "[1, 2], (lambda s: s.reverse(), lambda s: s.reverse())",
+    "extend": "[1], (lambda s: s.extend([2]), lambda s: s.extend([3]))",
+    "pop": "[1, 2], (lambda s: s.pop(),) * 3",
+    "insert": "[1, 2], (lambda s: s.insert(sys.maxsize + 1, 3), lambda s: s.insert(1, 3))",
+}
+
+_LIST_CHECK = """def check(make):
+    import sys
+    expected, steps = %s
+    subject = make(expected.copy())
+
+    def outcome(operation, sequence):
+        try:
+            return (None, operation(sequence))
+        except Exception as exc:
+            return (type(exc), None)
+
+    def check_state(step):
+        if len(subject) != len(expected) or list(subject) != expected:
+            raise AssertionError(f"step {step}: size or iteration differs from list")
+        for item in (1, 2, 3, 4):
+            if (item in subject) != (item in expected):
+                raise AssertionError(f"step {step}: membership differs for {item}")
+        if callable(getattr(subject, "index", None)):
+            for item in expected:
+                if subject.index(item) != expected.index(item):
+                    raise AssertionError(f"step {step}: index differs for {item}")
+
+    check_state(0)
+    for step, operation in enumerate(steps, 1):
+        wanted = outcome(operation, expected)
+        actual = outcome(operation, subject)
+        try:
+            check_state(step)
+        except AssertionError as error:
+            if actual != wanted:
+                raise AssertionError(f"{error}; expected {wanted}, got {actual}") from error
+            raise
+        if actual != wanted or type(actual[1]) is not type(wanted[1]):
+            raise AssertionError(f"step {step}: expected {wanted}, got {actual}")
+"""
+
+
+def list_comparisons(operations):
+    """Offer list oracles for uncovered mutators on sequence-like owners."""
+    methods = _methods_by_owner(operations)
+    cases = []
+    for row in operations:
+        owner, _, method = row["symbol"].rpartition(".")
+        available = methods[owner]
+        # A set also has pop, but does not promise to remove the last item.
+        if "discard" in available and "__getitem__" not in available:
+            continue
+        if (owner and row["status"] != "OBSERVED" and method in _LIST_STEPS
+                and "__len__" in available and "keys" not in available
+                and available.intersection(("__iter__", "__getitem__"))):
+            cases.append(dict(symbol=row["symbol"],
+                              assumption="make(iterable) builds a fresh mutable sequence with "
+                                         "list semantics for distinct integers.",
+                              python=_LIST_CHECK % _LIST_STEPS[method]))
+    return cases

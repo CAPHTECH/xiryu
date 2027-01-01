@@ -225,3 +225,14 @@ class InheritedCli(unittest.TestCase):
                              {"Seq.extend", "Seq.insert", "Seq.pop", "Seq.reverse"})
             self.assertTrue(all(r["origin"] == "inherited_candidate"
                                 for r in compared["operations"] if r["symbol"] != "Seq.marker"))
+
+    def test_unordered_set_pop_is_not_list_pop(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "containers.py"
+            source.write_text("class Bag(set): pass\nclass Sub(Bag): pass\nclass Ordered(list): pass\n")
+            proc = run_xiryu("test", "source", "--domain", "protocol", "--api-coverage",
+                             "--compare-list", "--source", str(source),
+                             str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            self.assertEqual(proc.returncode, 3, proc.stderr)
+            cases = json.loads(proc.stdout)["test_candidates"]["list_comparisons"]
+            self.assertEqual([c["symbol"] for c in cases if c["symbol"].endswith(".pop")], ["Ordered.pop"])

@@ -123,7 +123,8 @@ def api_review(args):
     if args.probe_python and (not args.driver or args.driver.suffix != ".py"):
         raise ValueError("--probe-python requires --driver FILE.py")
     same_driver = args.driver is not None and args.driver.resolve() == args.source.resolve()
-    symbols = api_coverage.inventory(native.read(args.source), driver=same_driver)
+    symbols = api_coverage.inventory(native.read(args.source), driver=same_driver,
+                                     include_inherited=args.include_inherited)
     model = native.Model(args)
     bindings = api_coverage.bind(symbols, model.roles, args.operation)
     report = dict(schema="xiryu-api-coverage/v1", source=args.source.name,
@@ -147,11 +148,12 @@ def api_review(args):
         report["result"] = "CALLS_OBSERVED"
     if args.suggest_tests:
         report["test_candidates"] = test_candidates(
-            report, model, args.domain, args.suggest_sequences, args.select_checks)
+            report, model, args.domain, args.suggest_sequences, args.select_checks, args.compare_list)
     return report
 
 
-def test_candidates(report, model, domain, include_sequences=False, select_checks=False):
+def test_candidates(report, model, domain, include_sequences=False, select_checks=False,
+                    compare_list=False):
     """Reuse probe inputs if present. Generating suggestions never starts a driver."""
     from source_review import api_candidates, structure
 
@@ -173,6 +175,8 @@ def test_candidates(report, model, domain, include_sequences=False, select_check
         result["sequences"] = api_candidates.sequences(operations)
     if select_checks:
         result["selection"] = api_candidates.select_checks(operations)
+    if compare_list:
+        result["list_comparisons"] = api_candidates.list_comparisons(operations)
     return result
 
 
@@ -195,6 +199,11 @@ def main():
     p.add_argument("--api-coverage", action="store_true",
                    help="compare public Python candidates with actions and sampled calls; "
                         "--operation SYMBOL=ACTION binds without filtering")
+    p.add_argument("--include-inherited", action="store_true",
+                   help="include inherited Python method candidates in --api-coverage")
+    p.add_argument("--compare-list", action="store_true",
+                   help="suggest comparisons with list (implies --include-inherited and "
+                        "--suggest-tests, requires --api-coverage)")
     p.add_argument("--suggest-tests", action="store_true",
                    help="add review-only test candidates and reachable replay cases to --api-coverage")
     # Previously unambiguous argparse prefixes of --suggest-tests.
@@ -222,6 +231,12 @@ def main():
     p.add_argument("--project", type=Path, help="copy a trusted Python project for unit sampling or mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
     args = p.parse_args()
+    if args.compare_list:
+        if not args.api_coverage:
+            p.error("--compare-list requires --api-coverage")
+        args.include_inherited = args.suggest_tests = True
+    if args.include_inherited and not args.api_coverage:
+        p.error("--include-inherited requires --api-coverage")
     if args.select_checks:
         if not args.api_coverage:
             p.error("--select-checks requires --api-coverage")
