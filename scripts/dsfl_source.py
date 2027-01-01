@@ -178,6 +178,7 @@ def test_candidates(report, model, domain, include_sequences=False, select_check
     if compare_list:
         result["list_comparisons"] = api_candidates.list_comparisons(operations)
         result["list_reinitializations"] = api_candidates.list_reinitializations(result["list_comparisons"])
+        result["list_result_types"] = api_candidates.list_result_types(operations)
     return result
 
 

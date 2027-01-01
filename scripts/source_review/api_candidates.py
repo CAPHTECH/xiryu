@@ -255,32 +255,37 @@ _LIST_CHECK = """def %s(make):
 """
 
 
-def list_comparisons(operations):
-    """Offer list oracles for uncovered mutators on sequence-like owners."""
+def _list_gaps(operations, targets):
     methods = _methods_by_owner(operations)
-    cases = []
     for row in operations:
         owner, _, method = row["symbol"].rpartition(".")
         available = methods[owner]
         # A set also has pop, but does not promise to remove the last item.
         if "discard" in available and "__getitem__" not in available:
             continue
-        if (owner and row["status"] != "OBSERVED" and method in _LIST_STEPS
+        if (owner and row["status"] != "OBSERVED" and method in targets
                 and "__len__" in available and "keys" not in available
                 and available.intersection(("__iter__", "__getitem__"))):
-            assumption = ("make(iterable) builds a fresh mutable sequence with "
-                          "list semantics for distinct integers.")
-            snippet = _LIST_CHECK % ("check", _LIST_STEPS[method], "")
-            if method == "extend":
-                assumption += (" Opt in to check_self_extend(make) only if self-extension "
-                               "should preserve duplicates in order. Use external time and "
-                               "memory limits because the sequence may grow without bound.")
-                # Resource exhaustion leaves the comparison inconclusive.
-                snippet += "\n" + _LIST_CHECK % (
-                    "check_self_extend", "[1, 2], (lambda s: s.extend(s),)",
-                    "\n        except MemoryError:\n            raise",
-                )
-            cases.append(dict(symbol=row["symbol"], assumption=assumption, python=snippet))
+            yield row["symbol"], method
+
+
+def list_comparisons(operations):
+    """Offer list oracles for uncovered mutators on sequence-like owners."""
+    cases = []
+    for symbol, method in _list_gaps(operations, _LIST_STEPS):
+        assumption = ("make(iterable) builds a fresh mutable sequence with "
+                      "list semantics for distinct integers.")
+        snippet = _LIST_CHECK % ("check", _LIST_STEPS[method], "")
+        if method == "extend":
+            assumption += (" Opt in to check_self_extend(make) only if self-extension "
+                           "should preserve duplicates in order. Use external time and "
+                           "memory limits because the sequence may grow without bound.")
+            # Resource exhaustion leaves the comparison inconclusive.
+            snippet += "\n" + _LIST_CHECK % (
+                "check_self_extend", "[1, 2], (lambda s: s.extend(s),)",
+                "\n        except MemoryError:\n            raise",
+            )
+        cases.append(dict(symbol=symbol, assumption=assumption, python=snippet))
     return cases
 
 
@@ -296,3 +301,49 @@ def list_reinitializations(comparisons):
         "\n        except MemoryError:\n            raise",
     )
     return [dict(owner=owner, assumption=assumption, python=snippet) for owner in owners]
+
+
+_RESULT_OPERATIONS = {
+    "__add__": ("x + [3] with a plain list on the right", """    right = [3]
+    expected = initial + [3]
+    result = subject + right
+    check_values(right, [3], "right operand")"""),
+    "__getitem__": ("the slice x[1:]", """    expected = initial[1:]
+    result = subject[1:]"""),
+}
+
+_RESULT_CHECK = """def check_result_type(make, expected_type, *, exact):
+    from itertools import islice
+
+    if not isinstance(expected_type, type) or not isinstance(exact, bool):
+        raise TypeError("expected_type must be a class and exact must be a bool")
+
+    def check_values(sequence, values, label):
+        if len(sequence) != len(values) or list(islice(sequence, len(values) + 1)) != values:
+            raise AssertionError(f"{label}: size or iteration differs from list")
+
+    initial = [1, 2]
+    subject = make(initial.copy())
+    check_values(subject, initial, "initial sequence")
+%s
+    check_values(subject, initial, "sequence after operation")
+    matches = type(result) is expected_type if exact else isinstance(result, expected_type)
+    if not matches:
+        raise AssertionError(f"result type: expected {expected_type} (exact={exact}), got {type(result)}")
+    check_values(result, expected, "result")
+"""
+
+
+def list_result_types(operations):
+    """Offer independent type and value checks for addition and slicing."""
+    assumption = ("Use only with a trusted make(iterable) that builds a fresh sequence "
+                  "with list semantics for distinct integers. The sequence must support %s. "
+                  "Supply expected_type and "
+                  "exact from the documented result contract for this operation. "
+                  "Use exact=True for type identity or exact=False for isinstance. "
+                  "Use external time and memory limits.")
+    cases = []
+    for symbol, method in _list_gaps(operations, _RESULT_OPERATIONS):
+        operation, snippet = _RESULT_OPERATIONS[method]
+        cases.append(dict(symbol=symbol, assumption=assumption % operation, python=_RESULT_CHECK % snippet))
+    return cases

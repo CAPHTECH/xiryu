@@ -1068,6 +1068,79 @@ indicates a mismatch under these assumptions. Required arguments or a
 different reset contract make the example inapplicable. This does not test
 reinitialization from another iterable, private metadata or external effects.
 
+#### Check result types for addition and slicing
+
+`--compare-list` adds `test_candidates.list_result_types` with a symbol,
+assumption and Python snippet for each eligible gap in `__add__` or
+`__getitem__`. The same sequence name filters apply as for the four
+mutators, but no mutator gap is required. A visible `__getitem__` alone
+does not establish slice support. Review the API contract before use.
+
+For this example, assume addition promises an instance of Batch and
+slicing promises exactly Batch. Generate the suggestions and inspect them.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+cat >"$w/batch.py" <<'PYTHON'
+class Batch(list):
+    def __add__(self, other):
+        return Batch(super().__add__(other))
+
+    def __getitem__(self, key):
+        value = super().__getitem__(key)
+        return Batch(value) if isinstance(key, slice) else value
+PYTHON
+(
+set -e
+status=0
+"$x" test source --api-coverage --compare-list --domain protocol \
+  --source "$w/batch.py" "$p/model.dsl" "$p/obs.toml" >"$w/types.json" || status=$?
+test "$status" = 3
+jq -e '.test_candidates.list_result_types[]' "$w/types.json"
+)
+```
+
+Expect COVERAGE_INSUFFICIENT (3) and two result type suggestions. Run
+each reviewed snippet in its own test. Both define `check_result_type`.
+Use trusted classes in isolated processes with time and memory limits
+as in this Linux example.
+
+```bash
+(
+set -eo pipefail
+ulimit -v 262144
+for method in __add__ __getitem__; do
+  cat "$w/batch.py" >"$w/test_type.py"
+  jq -er --arg symbol "Batch.$method" '.test_candidates.list_result_types[] | select(.symbol == $symbol) | .python' "$w/types.json" >>"$w/test_type.py"
+  if [[ $method == __add__ ]]; then
+    echo 'check_result_type(Batch, Batch, exact=False)' >>"$w/test_type.py"
+  else
+    echo 'check_result_type(Batch, Batch, exact=True)' >>"$w/test_type.py"
+  fi
+  timeout -s KILL 10 python3 -I -S -B "$w/test_type.py"
+done
+)
+```
+
+Expect exit 0 and no output. Supply a factory for a fresh sequence and
+the class the API promises. Use `exact=True` for class identity or
+`exact=False` for `isinstance`. A plain list subclass may return list
+for both operations. Inheritance alone gives no reason to require the
+subclass. Skip a check if the operation or class promise is unspecified.
+
+The checks start with `[1, 2]` and require support for adding a plain list
+(`x + [3]`) or taking a slice (`x[1:]`), respectively. They compare lengths
+and elements in order against list, check the inputs retain their values
+and test the requested result type. A mismatch raises AssertionError.
+Each comparison reads at most one element beyond the expected count.
+Operations can still hang or raise exceptions. A timeout or resource
+failure is inconclusive. Passing these inputs does not establish behavior
+for other slices, reflected addition, nested values or metadata.
+
+#### Limits of the inherited scan
+
 The inherited scan follows earlier named bases in this file and
 `from collections.abc import Sequence, MutableSequence` (including aliases
 and the legacy collections spelling). It combines candidate names without
@@ -1079,9 +1152,9 @@ In M33 (research/list-comparison), the four ordinary examples passed on
 both sides of 47 changes to FrozenList and BoxList. They missed all four
 confirmed BoxList fixes. M34 uses the known self-extension case as a
 regression with an external bound on append calls. M35 replays the known
-reinitialization fix separately. The result classes of addition and
-slicing still require separate review. A subclass may
-promise to return its own type even when list returns a plain list.
+reinitialization fix separately. M36 uses the two known fixes for
+addition and slicing with the upstream class requirements. All four
+are regression examples. Detection on unseen changes is unknown.
 
 ### Structural review
 

@@ -226,6 +226,12 @@ class InheritedCli(unittest.TestCase):
             exec(resets[0]["python"], scope)
             scope["check_reinitialize"](list)
             self.assertFalse(any(r["symbol"].endswith(".__init__") for r in compared["operations"]))
+            results = compared["test_candidates"].pop("list_result_types")
+            self.assertEqual({c["symbol"] for c in results}, {"Seq.__add__", "Seq.__getitem__"})
+            for case in results:
+                scope = {}
+                exec(case["python"], scope)
+                scope["check_result_type"](list, list, exact=True)
             self.assertEqual(compared, selected)
             self.assertEqual({c["symbol"] for c in cases},
                              {"Seq.extend", "Seq.insert", "Seq.pop", "Seq.reverse"})
@@ -236,6 +242,33 @@ class InheritedCli(unittest.TestCase):
                 self.assertEqual("check_self_extend" in scope, case["symbol"] == "Seq.extend")
             self.assertTrue(all(r["origin"] == "inherited_candidate"
                                 for r in compared["operations"] if r["symbol"] != "Seq.marker"))
+
+    def test_batch_result_type_example(self):
+        class Batch(list):
+            def __add__(self, other):
+                return Batch(super().__add__(other))
+
+            def __getitem__(self, key):
+                value = super().__getitem__(key)
+                return Batch(value) if isinstance(key, slice) else value
+
+        import inspect
+        import textwrap
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "batch.py"
+            source.write_text(textwrap.dedent(inspect.getsource(Batch)))
+            proc = run_xiryu("test", "source", "--domain", "protocol", "--api-coverage",
+                             "--compare-list", "--source", str(source),
+                             str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            self.assertEqual(proc.returncode, 3, proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertEqual(report["result"], "COVERAGE_INSUFFICIENT")
+            cases = report["test_candidates"]["list_result_types"]
+            self.assertCountEqual([c["symbol"] for c in cases], ["Batch.__add__", "Batch.__getitem__"])
+            for case in cases:
+                scope = {}
+                exec(case["python"], scope)
+                scope["check_result_type"](Batch, Batch, exact=case["symbol"] == "Batch.__getitem__")
 
     def test_unordered_set_pop_is_not_list_pop(self):
         with tempfile.TemporaryDirectory() as d:
