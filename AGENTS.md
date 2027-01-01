@@ -26,6 +26,7 @@ what the PR tier runs:
 ```sh
 (cd xiryu-kernel && cargo build --release && XIRYU_REQUIRE_CADICAL=1 cargo test)
 (cd xiryu-forge-rs && cargo build --release && cargo test --workspace)
+cargo test --locked --manifest-path tests/tokimori/Cargo.toml --target-dir xiryu-forge-rs/target
 PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 

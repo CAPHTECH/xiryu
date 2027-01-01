@@ -372,6 +372,12 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertFalse(smoke["strategy"]["fail-fast"])
         job = jobs["verify-suite"]
         self.assertEqual(job["timeout-minutes"], 45)
+        tokimori = "cargo test --locked --manifest-path tests/tokimori/Cargo.toml --target-dir xiryu-forge-rs/target"
+        for target in (jobs["pr-rust"], job):
+            checks = [s for s in target["steps"] if s.get("run") == tokimori]
+            self.assertEqual(len(checks), 1)
+            self.assertNotIn("if", checks[0])
+            self.assertFalse(checks[0].get("continue-on-error", False))
         # Issue #137: the Rust forge is mandatory, so there is one mode and no forge-selection variable.
         self.assertNotIn("strategy", job)
         self.assertNotIn("RUST_FORGE", ci)

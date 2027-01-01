@@ -11,7 +11,7 @@ See [Property-based tests](pbt.en.md) for the properties checked by each tier an
 | Job (`.github/workflows/ci.yml`) | What it runs |
 |---|---|
 | `pr-kernel`, `pr-forge` | Build the Linux release binaries in parallel and upload them for the other jobs. The kernel job checks both workspaces’ dependency constraints and runs the smoke coverage and runner regression tests. |
-| `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. Run the patch analysis skill example and compare its documented outcomes. |
+| `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. Cross-check LTL and fairness with [Tokimori](#tokimori-cross-check). Run the patch analysis skill example and compare its documented outcomes. |
 | `pr-smoke` | After both builds, check binary protocols and version, then run three parts of the Python smoke suite. Each requires `skipped=0`. |
 | `pr-light` | Keep the existing PR Light check name and require success from both builds, Rust tests and every smoke part. |
 | `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`, plus `XiryuDeclSoundness.lean`, `XiryuDeclBMC.lean` and `XiryuDeclFinite.lean`. |
@@ -83,7 +83,7 @@ no job runs a pure-Python forge.
 
 | Job | Checks |
 |---|---|
-| Linux `verify-suite` | `--fast` (including the native goldens, `tests/test_golden.py`), Cargo dependency checks, kernel and Forge Rust tests |
+| Linux `verify-suite` | `--fast` (including the native goldens, `tests/test_golden.py`), Cargo dependency checks, kernel and Forge Rust tests, [Tokimori](#tokimori-cross-check) |
 | Linux `full-suite` | `-p test_domain_dsl.py` and `-p test_domain_tv.py`, full `domain check` for `approval_flow` and `sql_migration`, `tests/differential`, and 500 additional map/set specifications |
 | Linux `verify-gates` | All 11 DSFL gates, including bounded runs for the two Python domains |
 | Apple Silicon `full-suite-macos` | [Three parallel jobs](e2e-tests.en.md#2-macos-full-suite-ciyml-full-suite-macos) covering the same test selections, full Python gates, differential tests and Rust tests |
@@ -137,6 +137,28 @@ When a `main` run fails (a push run, or the QA run on `main`):
    a red `main` until it is green again (they cannot be checked against a known-good base).
 3. Cut releases (`v*` tags) only from a `main` commit whose QA run (CI dispatch) and Release run are green.
 
+## Tokimori cross-check
+
+The [test crate](../tests/tokimori/) pins Tokimori 0.6.0 in its own Cargo workspace.
+The first run needs access to crates.io or a populated Cargo cache. The kernel and Forge
+workspaces keep their existing dependency checks. Cargo builds Forge separately for this
+test crate. The PR job caches those artifacts in the Forge build directory.
+
+Each graph starts at `s0` and gives every state at least one outgoing transition. One step
+takes one named edge. The tests check all 343 such graphs on three states. They compare the
+`state_machine` compiler and explicit LTL explorer with Tokimori on `F s2` and
+`G(s1 → F s2)`. The 686 baseline cases include a separate check for trigger reachability.
+Another 1,470 cases require recurring visits to `s1`, or weak or strong fairness for the
+`s1 → s2` transition when present. The tests replay counterexamples and check their cycles.
+Verdict mismatches identify the graph by three row masks. Bits 0, 1 and 2 select the destinations
+`s0`, `s1` and `s2` respectively.
+
+These checks cover the explicit explorer. The CLI, SAT encoding and proof kernels have
+separate tests. By default, Tokimori repeats terminal states, while xiryu excludes finite
+deadlocking runs from LTL. Every graph here has a successor at each state, so both tools
+consider the same executions. For graphs with deadlocks, use Tokimori's
+`TerminalSemantics::InfinitePathsOnly` to match xiryu.
+
 ## Before opening or updating a pull request
 
 Run locally what the PR tier runs, after building the kernels (`cargo build --release` in `xiryu-kernel/` and
@@ -145,6 +167,7 @@ Run locally what the PR tier runs, after building the kernels (`cargo build --re
 ```sh
 (cd xiryu-kernel && XIRYU_REQUIRE_CADICAL=1 cargo test)
 (cd xiryu-forge-rs && cargo test --workspace)
+cargo test --locked --manifest-path tests/tokimori/Cargo.toml --target-dir xiryu-forge-rs/target
 PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 
