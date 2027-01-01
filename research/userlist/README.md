@@ -72,3 +72,25 @@ copy changed source を報告し、各変更後は pass。続く10行は派生�
 測定範囲は同じ標準ライブラリ上で動かした各版のクラス本体に限る。
 他のモジュールの変更、各時点の Python 全体での互換性、派生クラス、
 ネストした値の共有は検証していない。
+
+## M38 での浅いコピーの再検査 (#552)
+
+shallow_copy.py を追加した版で、上記の信頼済み CPython のクローンを使う。
+
+```sh
+python3 -B research/userlist/shallow_copy.py "$repo" "$(uv python find 3.11.17)"
+```
+
+親版から生成した `check_shallow_copy` を両版に適用する。`copy.copy(x)` の
+結果に append すると、親版では元の列も変化し、修正版では変化しない。
+この組み合わせを確認するとスクリプトは終了値0を返す。
+
+```text
+c661b30f AssertionError('original after appending to the copy: size or iteration differs from list')
+f4e1babf pass
+```
+
+修正内容を知った上での回帰検査であり、M37 の条件、実行コード、40行の結果と
+得点は変えていない。上流のテストが要求する他の属性のコピーは確認しない。
+`x.copy()`、元の列への append、入れ子の値、戻り値の型も対象外。
+未見の修正に対する検出率は不明。

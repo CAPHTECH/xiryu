@@ -2,7 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
-[CPython UserList の5変更](userlist/README.md)では、確認した2件のうち、追加検査が開始版で差のあったスライスの型を識別し、浅いコピーによる変更の波及を見逃しました。
+[CPython UserList の5変更](userlist/README.md)では、確認した2件のうち、追加検査が開始版で差のあったスライスの型を識別し、浅いコピーによる変更の波及を見逃しました。M38 で追加した検査は、この既知の1件を回帰例として識別します。
 
 [FrozenList と BoxList の list 比較](list-comparison/README.md)では、47組で生成した4操作の検査が、直接再現した BoxList の修正4件をすべて見逃しました。
 

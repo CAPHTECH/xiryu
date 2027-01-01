@@ -1139,6 +1139,88 @@ Operations can still hang or raise exceptions. A timeout or resource
 failure is inconclusive. Passing these inputs does not establish behavior
 for other slices, reflected addition, nested values or metadata.
 
+#### Check that a shallow copy is independent
+
+`--compare-list` adds `test_candidates.list_shallow_copies` with one entry
+per class that shows `append` and passes the same sequence name filters.
+Each entry has `owner`, `assumption` and `python`. `copy.copy` is not part
+of the API inventory, so the entry appears even if every listed operation
+was observed. It does not change the counts, verdict or exit code.
+
+Use it only when the API promises that `copy.copy(x)` returns an
+independent outer container. Views and handles that share storage on
+purpose do not make this promise. By default `copy.copy` copies instance
+attributes by reference, so a wrapper that holds a list shares that list
+with its copy. This Log class has the problem.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+cat >"$w/log.py" <<'PYTHON'
+class Log:
+    def __init__(self, items=()):
+        self.items = list(items)
+
+    def __len__(self):
+        return len(self.items)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def append(self, item):
+        self.items.append(item)
+PYTHON
+(
+set -e
+code=0
+"$x" test source --api-coverage --compare-list --domain protocol \
+  --source "$w/log.py" "$p/model.dsl" "$p/obs.toml" >"$w/copy.json" || code=$?
+test "$code" = 3
+jq -e '.test_candidates.list_shallow_copies[]' "$w/copy.json"
+)
+```
+
+Expect COVERAGE_INSUFFICIENT (3) and one entry with owner Log. Review the
+snippet, then run it in an isolated process as in this Linux example.
+
+```bash
+run_copy_check() (
+  set -eo pipefail
+  ulimit -v 262144
+  cat "$w/log.py" >"$w/test_copy.py"
+  printf '\n' >>"$w/test_copy.py"
+  jq -er '.test_candidates.list_shallow_copies[] | select(.owner == "Log") | .python' "$w/copy.json" >>"$w/test_copy.py"
+  echo 'check_shallow_copy(Log)' >>"$w/test_copy.py"
+  timeout -s KILL 10 python3 -I -S -B "$w/test_copy.py"
+)
+run_copy_check
+```
+
+Expect exit 1 and an AssertionError starting with
+`original after appending to the copy`. Give the copy its own list and run
+the same check again.
+
+```bash
+cat >>"$w/log.py" <<'PYTHON'
+
+    def __copy__(self):
+        return type(self)(self.items)
+PYTHON
+run_copy_check
+```
+
+Expect exit 0 and no output. The check builds `[1, 2]`, calls `copy.copy`,
+compares both objects with `[1, 2]`, appends 3 to the copy, then requires
+`[1, 2, 3]` in the copy and `[1, 2]` in the original. The label in the
+AssertionError names the state that differed. Each comparison reads at most
+one element beyond the expected count. Other exceptions, a timeout or a
+resource failure are inconclusive.
+
+`x.copy()` is a separate operation and may behave differently. Passing does
+not cover it, appends to the original, other mutators, nested values, the
+result type or other instance attributes.
+
 #### Limits of the inherited scan
 
 The inherited scan follows earlier named bases in this file and
@@ -1161,11 +1243,9 @@ ordinary checks missed both confirmed fixes. The added slice check
 distinguished one fix with both exact and isinstance matching. A plain
 list result was already visible in the starting version. Excluding
 that known difference, the only confirmed fix concerned shallow copying,
-which all eight checks missed. Only when the API promises independent
-outer containers, use `copy.copy(x)`, append to the copy and check that
-the original retains its contents. Use `x.copy()` as a control only if it
-exists and its independence is verified separately. Nested values may
-still be shared.
+which all eight checks missed. M38 replays that fix with
+[check_shallow_copy](#check-that-a-shallow-copy-is-independent) as a
+regression example and leaves the M37 scores unchanged.
 Detection on unseen changes is unknown.
 
 ### Structural review

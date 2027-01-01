@@ -47,6 +47,7 @@
 - [Python 公開 API の照合](skills/xiryu/references/test-plans.md#python-api-coverage)は `xiryu test source --api-coverage` でモデルに対応しない候補を列挙します。明示的にプローブを実行すると呼び出しの不足も確認できます。要確認は終了値3。呼び出しだけで動作の正しさは判断できません。[`--suggest-tests`](skills/xiryu/references/test-plans.md#suggest-tests-for-api-gaps) を付けると、再生用の固定プランや前提付きの Python テスト例を提案します。`--suggest-sequences` ではコレクションの境界値や更新後の状態も検査候補に加えます。[`--select-checks`](skills/xiryu/references/test-plans.md#select-checks-from-the-api) は公開 API を基に候補を絞り、スライス代入が拒否された後の状態を調べる検査も提案します。
 - [継承した操作の調査と list との比較](skills/xiryu/references/test-plans.md#compare-inherited-operations-with-list)では、`--include-inherited` で Python API の調査範囲を広げます。`--compare-list` は継承した操作も含め、Python の list と比較する検査候補を生成します。`extend` の候補には自己追加用の `check_self_extend(make)` も含まれます。追加が止まらない実装があるため、メモリと時間に上限を設けて別途実行してください。信頼できるクラスで、引数なしの `__init__()` が外部への副作用なく同じオブジェクトを空にする仕様なら、`test_candidates.list_reinitializations` にある `check_reinitialize(make)` で検査できます。
 - [加算とスライスの戻り値の型](skills/xiryu/references/test-plans.md#check-result-types-for-addition-and-slicing)を調べる候補は、`--compare-list` の `test_candidates.list_result_types` に出ます。仕様で定めたクラスと、完全一致が必要かを指定して検査します。
+- [浅いコピーの独立性](skills/xiryu/references/test-plans.md#check-that-a-shallow-copy-is-independent)を調べる候補は、`--compare-list` の `test_candidates.list_shallow_copies` に出ます。`copy.copy(x)` の結果に要素を追加しても元の列が変わらないと API が約束する場合だけ、`check_shallow_copy(make)` を使ってください。入れ子の値は共有されていても構いません。
 
 ---
 
