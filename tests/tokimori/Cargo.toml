@@ -1,0 +1,19 @@
+[package]
+name = "xiryu-tokimori-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keep the external checker outside the zero-dependency production workspaces.
+[workspace]
+
+[dev-dependencies]
+tokimori = "=0.4.0"
+xiryu-forge-rs = { path = "../../xiryu-forge-rs" }
+xiryu-decl-ir = { path = "../../xiryu-forge-rs/crates/xiryu-decl-ir" }
+xiryu-decl-semantics = { path = "../../xiryu-forge-rs/crates/xiryu-decl-semantics" }
+
+# Cargo builds a separate copy of Forge for this workspace. Keep debug
+# assertions, but omit debug symbols from the CI cache.
+[profile.test]
+debug = 0

@@ -180,7 +180,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: xiryu-forge-rs/target/debug
-          key: ${{ runner.os }}-pr-xiryu-forge-rs-debug-${{ hashFiles('xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**', 'xiryu-forge-rs/tests/**') }}
+          key: ${{ runner.os }}-pr-xiryu-forge-rs-debug-${{ hashFiles('xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**', 'xiryu-forge-rs/tests/**', 'tests/tokimori/Cargo.toml', 'tests/tokimori/Cargo.lock', 'tests/tokimori/tests/**') }}
 
       - name: Test Rust kernels
         working-directory: xiryu-kernel
@@ -189,6 +189,9 @@ jobs:
       - name: Test Forge workspace
         working-directory: xiryu-forge-rs
         run: cargo test --workspace
+
+      - name: Cross-check LTL and fairness with Tokimori
+        run: cargo test --locked --manifest-path tests/tokimori/Cargo.toml --target-dir xiryu-forge-rs/target
 
       - name: Smoke-test stage cost accounting
         run: |
@@ -374,6 +377,9 @@ jobs:
       - name: Test xiryu-forge
         working-directory: xiryu-forge-rs
         run: cargo test --workspace
+
+      - name: Cross-check LTL and fairness with Tokimori
+        run: cargo test --locked --manifest-path tests/tokimori/Cargo.toml --target-dir xiryu-forge-rs/target
 
       - name: Build xiryu-forge
         working-directory: xiryu-forge-rs
