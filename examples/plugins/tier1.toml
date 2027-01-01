@@ -4,7 +4,7 @@ mode = "tier1"
 command = ["python3", "tier1_plugin.py"]
 
 [limits]
-timeout_ms = 10000
+timeout_ms = 30000
 max_stdout_bytes = 1048576
 max_stderr_bytes = 65536
 max_json_depth = 64
