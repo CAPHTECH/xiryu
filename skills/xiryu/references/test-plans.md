@@ -945,6 +945,16 @@ membership of 1, 2 and 3 before and after the exception. A different
 exception propagates. Passing this case gives no guarantee about other
 errors, internal state or external effects.
 
+In a small trial of five operations (M31, research/cross-project-checks),
+no checks were selected for two confirmed fixes. For two others, the
+selected checks passed on both revisions. Including deferred checks did not
+recover any. Check inherited methods manually and track renames between
+revisions. Use `--suggest-sequences` to inspect the unfiltered examples.
+If both revisions fail a check, investigate the contract and the observed
+state separately. For example, `copy.copy(x)` and `x.copy()` can behave
+differently. Add direct checks for the actual operation, such as membership
+after pop, positions after extend or reverse, and state after a failed insert.
+
 ### Structural review
 
 Use this when actions may be missing or an abstraction merges materially different states.

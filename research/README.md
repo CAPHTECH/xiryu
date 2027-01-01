@@ -2,6 +2,8 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+[別の OSS 2件での検査候補の横断評価](cross-project-checks/README.md)では、事前に指定した5操作の保留分を含めても4件の修正を識別できませんでした。
+
 [境界値と操作列の検査](sequence-holdout/README.md)で開発用の3件を再現し、未見の2件を見逃した理由を確認しました。
 
 [固定の Python テスト候補を未見の修正で評価](candidate-holdout/README.md)し、直接再現できた3件を見逃した理由を調べました。
