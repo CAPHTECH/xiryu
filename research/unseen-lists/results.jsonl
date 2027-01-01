@@ -1,0 +1,429 @@
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "add_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4aff22b3ba47d34c4e43da939f4818e4e8661592", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "add_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "4b702c8030a443247bf21727016bd1b276cc5103", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "add_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "7185959d9ddee4d6781d06f02a59c289e12cac09", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "add_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "persistent", "fix": "d127c962f3b98f940df8bbe115a82c86cdceff24", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "014a285056c5b86d22715cdfd7cc2274466d94c2", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "AssertionError('original after appending to the copy: size or iteration differs from list')"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "0a6f41a4cbc4af5976cf40a25a18894eadf8e41d", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "118354e92ce6e0e9b19a975ba770416e4ea03690", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "219fd59209dd069c608a3c8479b4bc22a79cde48", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4723aef2929941b5e5a53f09430310823003077b", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "AssertionError('original after appending to the copy: size or iteration differs from list')"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "4a52e82b0c633718c0dccb4ccfc93983bd80a54e", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "AssertionError('original after appending to the copy: size or iteration differs from list')"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "521f7f7d9992d4e94d1dfdcdc078358727a54c66", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "AssertionError('original after appending to the copy: size or iteration differs from list')"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "63573f3bfafb599c9b6a2007234927dba9733ccd", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "80e1e736181d62322105a9e7c774ec74be961090", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "8bf2d823610fed00598c833da526cbff54100bb3", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "aa6928b3b8e2fcdc4d0c000b482ba0b8d31e56fb", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "adaf6c9987a59fcfa748d539030a7609475b8ad2", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "cfd3e5bcd2a6abd4afbe980e26ff0683428f6f40", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "d75e6489e8954a903339144ec6e5f2af64ceeac6", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "AssertionError('original after appending to the copy: size or iteration differs from list')"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "add_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "psygnal", "fix": "fb09cfd734e4b0e6cf68fe7126f8ed53cface119", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "AssertionError('original after appending to the copy: size or iteration differs from list')", "after": "AssertionError('original after appending to the copy: size or iteration differs from list')"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "21099479daf98dca84cb97e928951ea0c486b479", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "AssertionError('copy: size or iteration differs from list')", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "add_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "5479e0ee825959101c772a2bf153107024c918ac", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "66e88d30a86fc37e2eaf7367e988ced3834e3250", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "AssertionError('copy: size or iteration differs from list')", "after": "AssertionError('copy: size or iteration differs from list')"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "add_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "99da5ebab36da61b7bfa0b868f50974d6a4c4655", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "add_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "a93d18357f7080b8e52f4e02983b6e50e33212ed", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "extend", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "insert", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "pop", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "reverse", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "self_extend", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "reinitialize", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "add_value", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "add_type", "python": "3.9", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "slice_value", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "slice_type", "python": "3.9", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "a99a32d3d1669e1a66776b7e168119656e6aed02", "check": "shallow_copy", "python": "3.9", "suggested": true, "parent": "AssertionError('copy: size or iteration differs from list')", "after": "AssertionError('copy: size or iteration differs from list')"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "b98403f0c269a1073e8e25599d4a98147cfa425f", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "ba0e508141206efc55cdab91df21c18e7dd63c80", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "extend", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "insert", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "pop", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "reverse", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "self_extend", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "reinitialize", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "add_value", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "add_type", "python": "3.9", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "slice_value", "python": "3.9", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "slice_type", "python": "3.9", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "e8ad3988621a3caa69074fae8e9320bcabcf806d", "check": "shallow_copy", "python": "3.9", "suggested": true, "parent": "AssertionError('copy: size or iteration differs from list')", "after": "AssertionError('copy: size or iteration differs from list')"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "insert", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "pop", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "reverse", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "self_extend", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "reinitialize", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "add_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "add_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "slice_value", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "slice_type", "python": "3.11", "suggested": false, "parent": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'sqlalchemy.ext.mutable.MutableList'> (exact=False), got <class 'list'>\")"}
+{"project": "sqlalchemy", "fix": "ee7e49964fcf13ed0f5a3541b81f00302a9db29a", "check": "shallow_copy", "python": "3.11", "suggested": false, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "2b95e24aa77fcd70d190ac99190bfef2209f120a", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "506e054730c20201e40b66159436f5a1f648fbd8", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "92a55738a33828147aae9dd541c3ee8c7947ffe4", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "99d83bd8134bcb97b991724fde7bb5d6a24962de", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "b0c013d0ac9c7eb2fee9db51b9b6ce9064caaa6b", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "b690c6043cab1aa3672bd5a234344ee8afa37eff", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "d1f72d8ad1a493b16dbf1cee14606204cb8babb0", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "dd8a91e80e3b3889edb6006b5fad6dac751f4840", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "e3485a6b476213cd83930e0808e00e58f76da5e9", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "insert", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "pop", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "reverse", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "self_extend", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "reinitialize", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "add_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "add_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "slice_value", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "slice_type", "python": "3.11", "suggested": true, "parent": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")", "after": "AssertionError(\"result type: expected <class 'traits.trait_list_object.TraitList'> (exact=False), got <class 'list'>\")"}
+{"project": "traits", "fix": "fd87e9e5a1fa81ca29edc44c1c4eedd7f1864128", "check": "shallow_copy", "python": "3.11", "suggested": true, "parent": "pass", "after": "pass"}
