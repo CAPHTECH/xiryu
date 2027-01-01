@@ -1,5 +1,6 @@
 """Pure Python API inventory and evidence classification for #527."""
 import ast
+from collections import UserList
 from collections.abc import MutableSequence, Sequence
 
 
@@ -20,7 +21,13 @@ _PROTOCOLS = {
 
 
 _BUILTINS = {"dict": dict, "list": list, "set": set}
-_SEQUENCES = {"Sequence": Sequence, "MutableSequence": MutableSequence}
+_SEQUENCES = {"Sequence": (Sequence,), "MutableSequence": (Sequence, MutableSequence)}
+# Bases followed only with include_inherited, by the module that provides them.
+_PROVIDERS = {
+    "collections": _SEQUENCES | {"UserList": (Sequence, MutableSequence, UserList)},
+    "collections.abc": _SEQUENCES,
+    "typing": _SEQUENCES | {"List": (list,)},
+}
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
@@ -41,10 +48,30 @@ def _concrete_methods(cls):
 def _definitions(scope):
     """Expand compound statements, stopping at each new lexical scope."""
     for node in ast.iter_child_nodes(scope):
-        if isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign, ast.ImportFrom)):
+        if isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign, ast.Import, ast.ImportFrom)):
             yield node
         elif not isinstance(node, ast.expr):
             yield from _definitions(node)
+
+
+def _imported_bases(node):
+    """Yield (name in the source, methods) for known standard bases."""
+    def methods(classes):
+        return set().union(*map(_concrete_methods, classes))
+
+    from_module = isinstance(node, ast.ImportFrom)
+    if from_module and node.level:
+        return
+    for item in node.names:
+        imported = f"{node.module}.{item.name}" if from_module else item.name
+        bound = item.asname or item.name
+        if not from_module and not item.asname:
+            imported = bound = item.name.partition(".")[0]  # import a.b binds a
+        for module, provided in _PROVIDERS.items():
+            for name, classes in provided.items():
+                target = f"{module}.{name}"
+                if target == imported or target.startswith(imported + "."):
+                    yield bound + target[len(imported):], methods(classes)
 
 
 def _method_name(node):
@@ -83,13 +110,9 @@ def inventory(text, *, driver=True, include_inherited=False):
         known = {}
         methods = set()
         for node in _definitions(scope):
-            if isinstance(node, ast.ImportFrom):
-                if include_inherited and not prefix and not node.level and node.module in {
-                        "collections", "collections.abc"}:
-                    for item in node.names:
-                        if item.name in _SEQUENCES:
-                            bases[item.asname or item.name] = (
-                                _concrete_methods(Sequence) | _concrete_methods(_SEQUENCES[item.name]))
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                if include_inherited and not prefix:
+                    bases.update(_imported_bases(node))
             elif isinstance(node, ast.ClassDef):
                 if prefix or (node.name.startswith("_") and not include_inherited):
                     continue
@@ -98,19 +121,18 @@ def inventory(text, *, driver=True, include_inherited=False):
                 for base in node.bases:
                     if isinstance(base, ast.Subscript):
                         base = base.value
-                    if not isinstance(base, ast.Name):
-                        continue
-                    if base.id in bases:
-                        candidates = bases[base.id]
-                    elif base.id in _BUILTINS:
-                        candidates = _concrete_methods(_BUILTINS[base.id])
+                    name = ast.unparse(base)
+                    if name in bases:
+                        candidates = bases[name]
+                    elif name in _BUILTINS:
+                        candidates = _concrete_methods(_BUILTINS[name])
                     else:
                         continue
                     for method in candidates:
                         if include_inherited and method.partition("[")[0] in declared:
                             continue
                         surface.add(method)
-                        symbols.setdefault(owner + method, _Inherited() if base.id in bases else [])
+                        symbols.setdefault(owner + method, _Inherited() if name in bases else [])
                 if include_inherited:
                     bases[node.name] = surface
             elif isinstance(node, _FUNCTIONS):

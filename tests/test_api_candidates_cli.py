@@ -318,6 +318,46 @@ class InheritedCli(unittest.TestCase):
                 else:
                     scope["check_shallow_copy"](scope["Log"])
 
+    def test_typing_and_userlist_bases_get_suggestions(self):
+        # #558: all three classes promise list semantics through a standard base.
+        text = """from collections import UserList
+import typing
+from typing import MutableSequence
+raise RuntimeError()
+class Typed(typing.List[int]): pass
+class User(UserList): pass
+class Wrapped(MutableSequence[int]):
+    def __init__(self, items=()): self.items = list(items)
+    def __len__(self): return len(self.items)
+    def __getitem__(self, i): return self.items[i]
+    def __setitem__(self, i, v): self.items[i] = v
+    def __delitem__(self, i): del self.items[i]
+    def insert(self, i, v): self.items.insert(i, v)
+"""
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "lists.py"
+            source.write_text(text)
+            args = ("--domain", "protocol", "--api-coverage", "--source", str(source),
+                    str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            plain = run_xiryu("test", "source", *args)
+            proc = run_xiryu("test", "source", "--compare-list", *args)
+        self.assertEqual((plain.returncode, proc.returncode), (3, 3), proc.stderr)
+        self.assertEqual({r["symbol"].split(".")[0] for r in json.loads(plain.stdout)["operations"]}, {"Wrapped"})
+        cases = json.loads(proc.stdout)["test_candidates"]
+        owners = ["Typed", "User", "Wrapped"]
+        self.assertCountEqual([c["owner"] for c in cases["list_shallow_copies"]], owners)
+        self.assertCountEqual([c["symbol"] for c in cases["list_comparisons"]],
+                              [f"{o}.{m}" for o in owners for m in ("extend", "insert", "pop", "reverse")])
+        scope = {}
+        exec(text.replace("raise RuntimeError()", "") + cases["list_shallow_copies"][0]["python"], scope)
+        for owner, independent in (("Typed", True), ("User", True), ("Wrapped", False)):
+            with self.subTest(owner=owner):
+                if independent:
+                    scope["check_shallow_copy"](scope[owner])
+                else:
+                    with self.assertRaisesRegex(AssertionError, "original after appending to the copy"):
+                        scope["check_shallow_copy"](scope[owner])
+
     def test_unordered_set_pop_is_not_list_pop(self):
         with tempfile.TemporaryDirectory() as d:
             source = Path(d) / "containers.py"

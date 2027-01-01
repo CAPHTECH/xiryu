@@ -959,7 +959,8 @@ after pop, positions after extend or reverse, and state after a failed insert.
 
 With `test source --api-coverage`, add `--include-inherited` to look for
 methods inherited from named classes in the same file, including private
-bases, and standard sequence mixins. This is a static inventory. An
+bases, and from [standard list bases](#limits-of-the-inherited-scan).
+This is a static inventory. An
 `inherited_candidate` has empty lines. Even a traced call on the base
 cannot identify the receiver as the child. A bound inherited candidate is
 NOT_MEASURED and an unbound one is UNMODELED. The larger inventory can
@@ -1223,9 +1224,22 @@ result type or other instance attributes.
 
 #### Limits of the inherited scan
 
-The inherited scan follows earlier named bases in this file and
-`from collections.abc import Sequence, MutableSequence` (including aliases
-and the legacy collections spelling). It combines candidate names without
+The inherited scan follows earlier named bases in this file, built-in
+`list`, `dict` and `set`, and these standard bases.
+
+| Module | Names |
+|---|---|
+| `collections.abc` and the legacy `collections` spelling | `Sequence`, `MutableSequence` |
+| `typing` | `Sequence`, `MutableSequence`, `List` |
+| `collections` | `UserList` |
+
+Subscripts such as `List[int]`, import aliases and qualified names such as
+`typing.List`, `collections.UserList` or `abc.MutableSequence` after
+`from collections import abc` also work. Names re-exported by a
+project module, such as `from project._compat import UserList`, are not
+followed. Without `--include-inherited` or `--compare-list` the inventory
+ignores these imports. With them, more visible operations can turn CALLS_OBSERVED (0) into
+COVERAGE_INSUFFICIENT (3). The scan combines candidate names without
 resolving runtime method order. Dynamic definitions, shadowing, branches
 and other imports can give extra or missing candidates. The four M31
 regressions were used to design these checks. The general detection rate is unknown.
@@ -1257,11 +1271,15 @@ slice and assignment of an iterator to a slice. No check calls these
 operations. Test index and slice assignment and deletion separately.
 Five fixes are too few to estimate a general detection rate.
 
-One copy fix was missed by the suggestions because its class inherited
-from `typing.MutableSequence`. Bases from `typing` and `UserList` are not
-followed. If such a class has list semantics, a missing entry is no
-evidence. Generate the snippets from a stand-in `class Items(list): pass`,
-review their assumptions and call them with the real class.
+In M39 one copy fix was missed by the suggestions because its class
+inherited from `typing.MutableSequence`. M40 follows that base and
+`typing.List` and `UserList`, and now suggests the check. The M39 scores
+are unchanged because this fix was already known.
+
+If a class has list semantics through a base that the scan does not
+follow, a missing entry is no evidence. Generate the snippets from a
+stand-in `class Items(list): pass`, review their assumptions and call
+them with the real class.
 
 ### Structural review
 
