@@ -150,3 +150,57 @@ def sequences(operations):
             assumption, source = _SEQUENCES[method]
             cases.append(dict(symbol=row["symbol"], assumption=assumption, python=source))
     return cases
+
+
+_REJECTED_SLICE = {
+    "assumption": "Use only if make(iterable) builds a fresh ordered mutable integer collection "
+                  "that rejects an unsorted slice replacement with ValueError and preserves its state.",
+    "python": """def check(make):
+    subject = make([1, 2])
+
+    def check_state():
+        if len(subject) != 2 or list(subject) != [1, 2]:
+            raise AssertionError("unexpected size or order")
+        if 1 not in subject or 2 not in subject or 3 in subject:
+            raise AssertionError("unexpected membership")
+
+    check_state()
+    try:
+        subject[:1] = [3]
+    except ValueError:
+        check_state()
+    else:
+        raise AssertionError("accepted unsorted slice replacement")
+""",
+}
+
+
+def select_checks(operations):
+    """Filter review candidates by same-owner method names, including observed support."""
+    methods = {}
+    for row in operations:
+        owner, _, method = row["symbol"].rpartition(".")
+        methods.setdefault(owner, set()).add(method)
+
+    selected, deferred = [], []
+    for case in sequences(operations):
+        symbol = case["symbol"]
+        owner, _, method = symbol.rpartition(".")
+        available = methods[owner]
+        candidates = [dict(case, kind="sequence")]
+        if method == "__setitem__":
+            candidates.append(dict(_REJECTED_SLICE, symbol=symbol, kind="rejected_slice"))
+        for candidate in candidates:
+            kind = candidate["kind"]
+            reasons = []
+            if method in ("__getitem__", "__setitem__") and "keys" in available:
+                reasons.append("keys suggests a mapping")
+            if method != "__getitem__" and not available.intersection(("__iter__", "__getitem__")):
+                reasons.append("requires __iter__ or __getitem__")
+            if (method in ("add", "discard") or kind == "rejected_slice") and "__len__" not in available:
+                reasons.append("requires __len__")
+            if reasons:
+                deferred.append(dict(symbol=symbol, kind=kind, reason=", ".join(reasons)))
+            else:
+                selected.append(candidate)
+    return dict(selected=selected, deferred=deferred)

@@ -893,6 +893,58 @@ correctness on other sizes, or rollback after a rejected update. In M29
 the selected checks missed both confirmed SortedSet fixes. A later check
 of indexed assignment exposed one of them (research/sequence-holdout).
 
+### Select checks from the API
+
+Use `test source --api-coverage --select-checks` to screen the collection
+checks above against each class's public inventory. This implies
+`--suggest-tests`. Add `--suggest-sequences` to also see the unfiltered
+sequences. The verdict, exit code and replay plan stay the same.
+Without API coverage the option is an input error (2).
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+cat >"$w/items.py" <<'PY'
+class Items(list):
+    def __setitem__(self, index, value):
+        proposed = list(self)
+        proposed[index] = value
+        if proposed != sorted(proposed):
+            raise ValueError("out of order")
+        super().__setitem__(index, value)
+
+class Partial:
+    def add(self, value):
+        pass
+PY
+"$x" test source --api-coverage --select-checks --domain protocol \
+  --source "$w/items.py" "$p/model.dsl" "$p/obs.toml" >"$w/items.json" || test "$?" = 3
+jq '.test_candidates.selection' "$w/items.json"
+```
+
+Expect COVERAGE_INSUFFICIENT (3). Under `selected`, Items has one
+`sequence` each for indexed reads and writes, plus a separate
+`rejected_slice` for writes. Under `deferred`, Partial.add has a reason
+and no code. The selection uses the following rules.
+
+- Only supported methods without OBSERVED status are targets. All
+  statuses can supply supporting operations on the same class.
+- Iteration can use `__iter__` or `__getitem__`. Replacement needs
+  iteration. The copy/add, discard and rejected slice checks also need
+  `__len__`. A `keys` method defers sequence-style indexing and assignment.
+- Static names can miss inherited operations or suggest incompatible
+  methods. Inspect the assumptions for each selected check. The CLI
+  does not run generated code.
+
+After review, run each selected snippet separately as `check(Items)`.
+The rejected slice example applies only if replacing the first item of
+[1, 2] with [3] must raise ValueError and leave the collection unchanged.
+Skip it for ordinary lists. It checks length, iteration order and
+membership of 1, 2 and 3 before and after the exception. A different
+exception propagates. Passing this case gives no guarantee about other
+errors, internal state or external effects.
+
 ### Structural review
 
 Use this when actions may be missing or an abstraction merges materially different states.

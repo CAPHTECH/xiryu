@@ -148,3 +148,72 @@ class SequenceCandidates(unittest.TestCase):
 
             with self.subTest(size=size, index=index), self.assertRaises(AssertionError):
                 ns["check"](Fault)
+
+
+class CheckSelection(unittest.TestCase):
+    def test_same_owner_support(self):
+        from source_review.api_candidates import select_checks
+        ops = [row("Container.__setitem__"), row("Container.__getitem__", "OBSERVED"),
+               row("Else.__len__"), row("Other.add"), row("Other.__iter__"),
+               row("Good.discard"), row("Good.__len__"), row("Good.__iter__", "OBSERVED"),
+               row("discard"), row("Map.__getitem__"), row("Map.keys")]
+        original = deepcopy(ops)
+        result = select_checks(ops)
+        self.assertEqual(ops, original)
+        self.assertEqual([(c["symbol"], c["kind"]) for c in result["selected"]],
+                         [("Container.__setitem__", "sequence"), ("Good.discard", "sequence")])
+        deferred = {c["symbol"]: c for c in result["deferred"]}
+        self.assertEqual(deferred["Container.__setitem__"]["kind"], "rejected_slice")
+        self.assertIn("__len__", deferred["Container.__setitem__"]["reason"])
+        self.assertIn("__len__", deferred["Other.add"]["reason"])
+        self.assertIn("keys", deferred["Map.__getitem__"]["reason"])
+        self.assertTrue(all("python" not in c for c in result["deferred"]))
+
+    def test_rejection_oracle(self):
+        from source_review.api_candidates import select_checks
+        ops = [row("Bag." + m) for m in ("__setitem__", "__len__", "__getitem__")]
+        result = select_checks(ops)
+        case, = [c for c in result["selected"] if c["kind"] == "rejected_slice"]
+        self.assertIn("ValueError", case["assumption"])
+        ns = {}
+        exec(case["python"], ns)
+
+        class Ordered(list):
+            failed = False
+
+            def __setitem__(self, index, value):
+                if index != slice(None, 1) or value != [3]:
+                    raise RuntimeError("unexpected edit")
+                self.failed = True
+                raise ValueError("out of order")
+
+        class LostMember(Ordered):
+            def __contains__(self, key):
+                return False if self.failed else super().__contains__(key)
+
+        class InvalidStart(Ordered):
+            def __contains__(self, key):
+                return self.failed and super().__contains__(key)
+
+        class Phantom(Ordered):
+            def __contains__(self, key):
+                return self.failed or super().__contains__(key)
+
+        class WrongSize(Ordered):
+            def __len__(self):
+                return super().__len__() + self.failed
+
+        class Reordered(Ordered):
+            def __iter__(self):
+                return reversed(self) if self.failed else super().__iter__()
+
+        class WrongError(Ordered):
+            def __setitem__(self, index, value):
+                raise TypeError("wrong exception")
+
+        ns["check"](Ordered)
+        for factory in (InvalidStart, LostMember, Phantom, WrongSize, Reordered, list):
+            with self.subTest(factory=factory), self.assertRaises(AssertionError):
+                ns["check"](factory)
+        with self.assertRaises(TypeError):
+            ns["check"](WrongError)
