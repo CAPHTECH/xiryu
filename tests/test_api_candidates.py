@@ -421,6 +421,113 @@ class ListComparisons(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "step 0:"):
             check(lambda values: [])
 
+    def test_result_type_candidates_follow_operation_gaps(self):
+        # #547: independent of mutator gaps. Support may be observed.
+        from source_review.api_candidates import list_result_types
+        ops = [row("C.__add__"), row("C.__getitem__"), row("C.__len__", "OBSERVED"),
+               row("A.__getitem__", "OBSERVED"), row("A.__len__"), row("A.__add__"),
+               row("Dict.__getitem__"), row("Dict.keys"), row("Dict.__len__"),
+               row("Partial.__len__"), row("Partial.__add__"), row("Other.__getitem__"),
+               row("__add__"), row("Bag.__len__"), row("Bag.discard"), row("Bag.__iter__"),
+               row("Bag.__add__")]
+        before = deepcopy(ops)
+        cases = list_result_types(ops)
+        self.assertEqual(ops, before)
+        self.assertEqual([c["symbol"] for c in cases], ["C.__add__", "C.__getitem__", "A.__add__"])
+        self.assertEqual(list_result_types([]), [])
+        for case in cases:
+            self.assertEqual(set(case), {"symbol", "assumption", "python"})
+            self.assertIn("documented", case["assumption"])
+
+    def test_result_type_bounds_iteration_even_if_getitem_wraps(self):
+        # #547: one extra element disproves the claimed length. The guard
+        # makes an unbounded consumer fail promptly during this test.
+        from source_review.api_candidates import list_result_types
+
+        class Wrapping:
+            def __init__(self, items):
+                self.items = items
+
+            def __len__(self):
+                return len(self.items)
+
+            def __getitem__(self, index):
+                if index > len(self.items):
+                    raise RuntimeError("read beyond first extra element")
+                return self.items[index % len(self.items)]
+
+        cases = list_result_types([row("C.__add__"), row("C.__getitem__"), row("C.__len__")])
+        for case in cases:
+            scope = {}
+            exec(case["python"], scope)
+            with self.assertRaisesRegex(AssertionError, "initial sequence"):
+                scope["check_result_type"](Wrapping, Wrapping, exact=True)
+            operation = "x + [3]" if case["symbol"] == "C.__add__" else "x[1:]"
+            self.assertIn(operation, case["assumption"])
+
+    def test_result_type_is_an_explicit_contract(self):
+        # M33 BoxList addition accepts subclasses, slicing requires exact type.
+        # A plain list subclass can legitimately return list for both.
+        from source_review.api_candidates import list_result_types
+        cases = list_result_types([row("C.__add__"), row("C.__getitem__"), row("C.__len__")])
+
+        class Plain(list):
+            pass
+
+        class Child(Plain):
+            pass
+
+        for case in cases:
+            scope = {}
+            exec(case["python"], scope)
+            check = scope["check_result_type"]
+            with self.subTest(operation=case["symbol"]):
+                check(Plain, list, exact=True)
+                with self.assertRaises(TypeError):
+                    check(Plain, list)
+                with self.assertRaises(TypeError):
+                    check(Plain, list, exact="False")
+                with self.assertRaises(TypeError):
+                    check(Plain, (list,), exact=False)
+                with self.assertRaisesRegex(AssertionError, "result type"):
+                    check(Plain, Plain, exact=False)
+
+                calls = []
+
+                class Sequence(list):
+                    def result(self, arg, values):
+                        calls.append((list(self), arg))
+                        if fault == "mutate":
+                            self.clear()
+                        if fault == "right":
+                            arg.clear()
+                        if fault == "contents":
+                            values[0] = 9
+                        return Child(values)
+
+                    def __add__(self, other):
+                        return self.result(other, super().__add__(other))
+
+                    def __getitem__(self, key):
+                        return self.result(key, super().__getitem__(key))
+
+                fault = None
+                check(Sequence, Plain, exact=False)
+                arg = [3] if case["symbol"] == "C.__add__" else slice(1, None)
+                self.assertEqual(calls, [([1, 2], arg)])
+                check(Sequence, Child, exact=True)
+                with self.assertRaisesRegex(AssertionError, "result type"):
+                    check(Sequence, Plain, exact=True)
+                for fault, label in (("mutate", "sequence after operation"), ("contents", "result:")):
+                    with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, label):
+                        check(Sequence, Child, exact=True)
+                if case["symbol"] == "C.__add__":
+                    fault = "right"
+                    with self.assertRaisesRegex(AssertionError, "right operand"):
+                        check(Sequence, Child, exact=True)
+                with self.assertRaisesRegex(AssertionError, "initial sequence"):
+                    check(lambda values: [], list, exact=True)
+
     def test_pop_result_and_exception_types(self):
         from source_review.api_candidates import list_comparisons
         case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])

@@ -118,3 +118,35 @@ e6d83100 AssertionError('step 1: size or iteration differs from list')
 M34 と合わせて既知の4件中2件を個別の追加検査で再現した。M33 の通常検査の
 得点は変えない。加算とスライスの戻り値の型、引数付きの再初期化、内部の
 メタデータは対象外で、未見の修正に対する検出率は不明。
+
+## M36 での加算とスライスの再検査 (#547)
+
+result_types.py を追加した版で、上記の信頼済み Box のクローンと CPython を使う。
+
+```sh
+python3 -B research/list-comparison/result_types.py /tmp/m33-box "$(uv python find 3.11.17)"
+```
+
+各親版で生成した候補を同じ組の両版で実行する。期待する型は Box の
+test/test_box_list.py に従って別に指定する。上流テストの型の条件を
+M33 の整数入力に適用した。両テストはそれぞれの親版にはなく、表の修正版で
+追加された。修正内容を知った上での回帰検査であり、辞書の変換やオプションの継承は調べていない。
+
+| 操作 | 型の条件 | 親版 | 修正版 |
+|---|---|---|---|
+| `x + [3]` | test_add_keeps_boxlist_and_converts に従い BoxList の派生型も可 | 25caeb5d は list | e6d83100 は成功 |
+| `x[1:]` | test_slice_returns_a_box_list に従い BoxList と完全一致 | faddb385 は list | ec0be743 は成功 |
+
+両親版で期待した型の不一致が報告され、両修正版が成功するとスクリプトは
+終了値0を返す。通常の list サブクラスにこの型保持を一律に要求しない。
+M34〜M36 で既知の4件をすべて個別に再現した。M33 の通常検査の得点は変えず、
+未見の変更での検出率は推定しない。
+
+実行結果
+
+```text
+25caeb5d __add__ AssertionError("result type: expected <class 'box.box_list.BoxList'> (exact=False), got <class 'list'>")
+e6d83100 __add__ pass
+faddb385 __getitem__ AssertionError("result type: expected <class 'box.box_list.BoxList'> (exact=True), got <class 'list'>")
+ec0be743 __getitem__ pass
+```
