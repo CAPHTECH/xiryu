@@ -101,3 +101,27 @@ python3 -B "$p/evaluate.py" "$@" >"$out" &&
 
 改名による AttributeError が標準エラーに1件出る。これは記録内の setup_error に対応する。
 一致すれば diff の出力はなく、直接検査8行と改名の補足1行、標本外の2行が表示され終了値0になる。
+
+## M32 の回帰確認 (#539)
+
+上記の4件を開封後の開発用に使った。各親版から `--compare-list` で生成した
+同じ検査を両版で実行した。[回帰検査](regression.py)は次の差と修正版での成功を
+照合する。反転の親版では例外だけでなく、失敗後の列挙も参照先と異なった。
+
+| 修正 | 操作 | 親版で list と異なる観測 |
+|---|---|---|
+| 7a02ba08 | 継承した reverse | 長さまたは列挙順 |
+| 976fcb21 | extend | 追加した2の位置 |
+| 0af99360 | pop | 削除した2の所属 |
+| 3e81909f | insert | 挿入を拒否した3の所属 |
+
+M32 を固定した別の作業ディレクトリを使い、上記の信頼済みの上流履歴と対象用環境を指定する。
+8行が一致すれば終了値0になる。4件は検査を設計するために使っており、M31 の集計には加えない。
+
+```sh
+git worktree add --detach /tmp/m32-xiryu 2340c85f6f20ecb0a4d4d408c589f0ef9eda3291
+cd /tmp/m32-xiryu
+(cd xiryu-kernel && cargo build --release)
+(cd xiryu-forge-rs && cargo build --release)
+python3 -B research/cross-project-checks/regression.py /tmp/m31-extended /tmp/m31-utils "$(uv python find 3.9.25)" /tmp/m31-env/bin/python
+```
