@@ -1154,7 +1154,19 @@ confirmed BoxList fixes. M34 uses the known self-extension case as a
 regression with an external bound on append calls. M35 replays the known
 reinitialization fix separately. M36 uses the two known fixes for
 addition and slicing with the upstream class requirements. All four
-are regression examples. Detection on unseen changes is unknown.
+are regression examples.
+
+M37 (research/userlist) compared five CPython UserList changes. The
+ordinary checks missed both confirmed fixes. The added slice check
+distinguished one fix with both exact and isinstance matching. A plain
+list result was already visible in the starting version. Excluding
+that known difference, the only confirmed fix concerned shallow copying,
+which all eight checks missed. Only when the API promises independent
+outer containers, use `copy.copy(x)`, append to the copy and check that
+the original retains its contents. Use `x.copy()` as a control only if it
+exists and its independence is verified separately. Nested values may
+still be shared.
+Detection on unseen changes is unknown.
 
 ### Structural review
 
