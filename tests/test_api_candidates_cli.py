@@ -138,3 +138,23 @@ def step(action):
         doc = json.loads(after.stdout)
         self.assertEqual(doc.pop("test_candidates"), {"items": [], "plan": None, "plan_note": None})
         self.assertEqual(doc, json.loads(before.stdout))
+
+
+class SequenceCli(unittest.TestCase):
+    def test_opt_in_and_no_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "sequence.py"
+            source.write_text("raise RuntimeError()\nclass Items:\n    def add(self, value): pass\n")
+            args = ("--domain", "protocol", "--source", str(source),
+                    str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+            bad = run_xiryu("test", "source", "--suggest-sequences", *args)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("--api-coverage", bad.stderr)
+            old = run_xiryu("test", "source", "--api-coverage", "--suggest-tests", *args)
+            for flags in ([], ["--suggest-tests"]):
+                new = run_xiryu("test", "source", "--api-coverage", "--suggest-sequences", *flags, *args)
+                self.assertEqual((new.returncode, old.returncode), (3, 3), new.stderr)
+                report = json.loads(new.stdout)
+                case, = report["test_candidates"].pop("sequences")
+                self.assertEqual(case["symbol"], "Items.add")
+                self.assertEqual(report, json.loads(old.stdout))
