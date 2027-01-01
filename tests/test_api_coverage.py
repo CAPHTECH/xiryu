@@ -167,6 +167,56 @@ class Unrelated(External): pass
         self.assertNotIn("Unrelated.reverse", rows)
         self.assertFalse(any(s.startswith("_Base.") for s in rows))
 
+    def test_standard_list_bases(self):
+        # #558: M39 missed a copy fix because typing.MutableSequence was ignored.
+        def methods(source):
+            symbols = api.inventory(source, include_inherited=True)
+            self.assertTrue(all(lines == [] for name, lines in symbols.items() if name != "C.own"))
+            return {name.partition(".")[2] for name in symbols} - {"own"}
+
+        body = "(%s):\n    def own(self): pass\n"
+        builtin = methods("class C" + body % "list")
+        sequence = methods("from collections.abc import MutableSequence\nclass C" + body % "MutableSequence")
+        userlist = methods("from collections import UserList\nclass C" + body % "UserList")
+        self.assertLessEqual({"append", "pop", "copy", "sort", "__len__", "__getitem__", "__iter__"}, userlist)
+        for header, base, expected in (
+            ("from typing import List", "List", builtin),
+            ("from typing import List as L, TypeVar", "L[int]", builtin),
+            ("import typing", "typing.List[int]", builtin),
+            ("import typing as t", "t.MutableSequence[int]", sequence),
+            ("from typing import MutableSequence", "MutableSequence[int]", sequence),
+            ("import collections.abc", "collections.abc.MutableSequence", sequence),
+            ("import collections", "collections.abc.MutableSequence", sequence),
+            ("import collections.abc as cabc", "cabc.MutableSequence", sequence),
+            ("import collections", "collections.UserList", userlist),
+            ("import collections.abc", "collections.UserList", userlist),
+            ("from collections import UserList as U", "U", userlist),
+        ):
+            with self.subTest(header=header, base=base):
+                source = header + "\nclass C" + body % base
+                self.assertEqual(methods(source), expected)
+                self.assertEqual(list(api.inventory(source)), ["C.own"])
+        immutable = methods("from typing import Sequence\nclass C" + body % "Sequence[int]")
+        self.assertIn("index", immutable)
+        self.assertNotIn("append", immutable)
+
+    def test_unknown_providers_are_not_guessed(self):
+        # #558: a project module may export another meaning under the same name.
+        for header, base in (
+            ("from .typing import List", "List"),
+            ("from project._compat import UserList", "UserList"),
+            ("from typing import Dict", "Dict[int, int]"),
+            ("from collections import List", "List"),
+            ("from typing import UserList", "UserList"),
+            ("import project.typing", "project.typing.List"),
+            ("import typing as t", "typing.List"),
+            ("import typing", "other.typing.List"),
+            ("", "typing.List"),
+        ):
+            with self.subTest(header=header, base=base):
+                source = f"{header}\nclass C({base}):\n    def own(self): pass\n"
+                self.assertEqual(list(api.inventory(source, include_inherited=True)), ["C.own"])
+
     def test_local_inheritance_only(self):
         src = "class _Parent:\n    def f(self): pass\nclass C(_Parent): pass\n"
         with self.assertRaises(ValueError):
