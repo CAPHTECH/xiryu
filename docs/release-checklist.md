@@ -64,13 +64,17 @@ workflow must agree. For release 0.3.5, check the following locations.
 | File | What |
 | :--- | :--- |
 | `xiryu-kernel/Cargo.toml`, `xiryu-forge-rs/Cargo.toml`, `xiryu-forge-rs/crates/*/Cargo.toml` | crate versions (then `cargo update -w` or a build to refresh both `Cargo.lock` files) |
+| `tests/tokimori/Cargo.lock` | the four xiryu crates (CI uses `--locked`) |
 | `xiryu-forge-rs/src/cli/tools.rs` | `pub const VERSION` (`xiryu --version`) |
 | `xiryu-forge/delegate.py` | `VERSION` |
 | `.github/workflows/release.yml` | step "Verify built binaries": `= "xiryu 0.3.5"` |
 | `.github/workflows/ci.yml` | two Windows checks `-ne "xiryu 0.3.5"` |
 | `tests/test_install.py` | several `xiryu 0.3.5` expectations |
 | `tests/golden/messages.golden.json` | `xiryu --version` golden stdout (`tests/golden/regen.py --corpus messages --update --reason ...`) |
-| `action.yml` | example tag in `inputs.version.description` |
+| `tests/golden/guard.golden.json` | tool version in the SARIF reports (`regen.py --corpus guard --update --reason ...`) |
+| `action.yml`, `contract/action.yml` | example tag in `inputs.version.description` |
+| `action/guard-action.sh`, `action/contract-action.sh` | example tag in the error message |
+| `skills/xiryu/references/contract-gate.md` | `version:` in the workflow example |
 | `packaging/aqua/registry.yaml` | `version_constraint: semver(">= 0.3.3")` marks the first single-archive release and stays at v0.3.3 |
 
 Mentions of "v0.3.2" as the last split-archive release (README, `install.sh`, `install.ps1`,
