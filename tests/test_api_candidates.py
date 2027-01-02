@@ -834,6 +834,54 @@ class ListComparisons(unittest.TestCase):
                 with self.assertRaises(MemoryError):
                     check(Exhausted)
 
+    def test_exception_subclasses_match(self):
+        # #564: omegaconf raises ConfigIndexError(IndexError), which callers can catch as IndexError.
+        from source_review.api_candidates import list_comparisons
+        cases = list_comparisons([row("C.pop"), row("C.insert"), row("C.__len__"), row("C.__getitem__")])
+        checks = {}
+        for case in cases:
+            scope = {}
+            exec(case["python"], scope)
+            checks[case["symbol"]] = scope["check"]
+        checks["C.__setitem__"], checks["slices"] = self.item_edit_checks("__setitem__")
+        checks["C.__delitem__"], _ = self.item_edit_checks("__delitem__")
+
+        def raising(replace):
+            def wrap(name):
+                def method(self, *args):
+                    try:
+                        return getattr(list, name)(self, *args)
+                    except Exception as error:
+                        raise replace(type(error)) from error
+                return method
+            return type("Raising", (list,), {name: wrap(name) for name in
+                                             ("pop", "insert", "__setitem__", "__delitem__")})
+
+        derived = raising(lambda kind: type("Own" + kind.__name__, (RuntimeError, kind), {}))
+        for name, check in checks.items():
+            with self.subTest(check=name):
+                check(derived)
+                for other in (lambda kind: kind.__base__, lambda kind: RuntimeError):
+                    with self.assertRaises(AssertionError):
+                        check(raising(other))
+
+        class Silent(list):
+            def pop(self):
+                return super().pop() if self else None
+
+        with self.assertRaisesRegex(AssertionError, "step 3"):
+            checks["C.pop"](Silent)
+
+        class Changed(list):
+            def pop(self):
+                if not self:
+                    self.append(1)
+                    raise type("Own", (IndexError,), {})()
+                return super().pop()
+
+        with self.assertRaisesRegex(AssertionError, "step 3: size"):
+            checks["C.pop"](Changed)
+
     def test_pop_result_and_exception_types(self):
         from source_review.api_candidates import list_comparisons
         case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])

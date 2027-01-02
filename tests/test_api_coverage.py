@@ -207,6 +207,27 @@ class Unrelated(External): pass
         self.assertIn("index", immutable)
         self.assertNotIn("append", immutable)
 
+    def test_required_methods_may_live_in_another_file(self):
+        # #564: omegaconf ListConfig gets __len__ from a base in another module.
+        from source_review.api_candidates import list_comparisons, list_item_edits, list_shallow_copies
+        source = ("from collections.abc import MutableSequence\nfrom .base import Base\n"
+                  "class C(Base, MutableSequence[int]):\n    def insert(self, index, item): pass\n")
+        symbols = api.inventory(source, include_inherited=True)
+        for name in ("__len__", "__getitem__", "__setitem__", "__delitem__"):
+            self.assertEqual(symbols["C." + name], [])
+        self.assertEqual(symbols["C.insert"], [4])
+        operations = api.summarize(symbols, api.bind(symbols, {}, None), None)["operations"]
+        rows = {row["symbol"]: row["origin"] for row in operations}
+        self.assertEqual(rows["C.__len__"], "inherited_candidate")
+        self.assertIn("C.insert", [case["symbol"] for case in list_comparisons(operations)])
+        self.assertEqual(["C"], [case["owner"] for case in list_shallow_copies(operations)])
+        self.assertEqual(2, len(list_item_edits(operations)))
+        self.assertEqual(["C.insert"], list(api.inventory(source)))
+        immutable = api.inventory("from typing import Sequence\nclass C(Sequence[int]): pass\n",
+                                  include_inherited=True)
+        self.assertIn("C.__len__", immutable)
+        self.assertNotIn("C.insert", immutable)
+
     def test_later_import_replaces_local_class(self):
         source = "class List: pass\nfrom typing import List\nclass C(List[int]): pass\n"
         self.assertIn("C.append", api.inventory(source, include_inherited=True))
