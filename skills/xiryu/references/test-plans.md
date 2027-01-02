@@ -1352,6 +1352,23 @@ inherited from `typing.MutableSequence`. M40 follows that base and
 `typing.List` and `UserList`, and now suggests the check. The M39 scores
 are unchanged because this fix was already known.
 
+M42 (research/unseen-lists-2) repeated the measurement on 285 changes to
+seven classes from five other projects, again fixing the sample, checks and
+scoring first. Of eleven confirmed fixes, all in two projects, the
+suggested checks distinguished three: a shallow copy, deletion at index -1
+and assignment of an iterator to a slice. The M39 version distinguished
+only the first. The misses were reads and deletions with negative slice
+bounds or steps, `insert` at a negative index, `index` bounds, `==`,
+self-extension (stopped by the resource limit) and index arguments that are not
+plain integers. Passing checks are no evidence for these operations.
+
+M42 also found two defects in the checks. They compare exception classes
+exactly, so a class that raises its own subclass of IndexError or
+TypeError fails although `except IndexError` works. Read the message before
+treating such a failure as a bug. A class that inherits `__len__` from a base in
+another file gets no list suggestions, even if it also inherits
+MutableSequence. Use the stand-in class below there.
+
 If a class has list semantics through a base that the scan does not
 follow, a missing entry is no evidence. Generate the snippets from a
 stand-in `class Items(list): pass`, review their assumptions and call
