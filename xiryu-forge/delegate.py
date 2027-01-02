@@ -103,7 +103,7 @@ import re
 from pathlib import Path
 from typing import NoReturn
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 
 _forge = Path(__file__).resolve().parent
 sys.path.insert(0, str(_forge))

@@ -10,25 +10,25 @@ checksum = "4e1930b85fbb0ec1eeba6e945ba302c771252d28f7e7d2f09e6f1e43290d4787"
 
 [[package]]
 name = "xiryu-decl-ir"
-version = "0.15.0"
+version = "0.16.0"
 
 [[package]]
 name = "xiryu-decl-semantics"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "xiryu-decl-ir",
 ]
 
 [[package]]
 name = "xiryu-decl-xry"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "xiryu-decl-ir",
 ]
 
 [[package]]
 name = "xiryu-forge-rs"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "xiryu-decl-ir",
  "xiryu-decl-semantics",
