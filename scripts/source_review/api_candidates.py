@@ -232,7 +232,7 @@ _LIST_CHECK = """def %s(make):
     def check_state(step):
         if len(subject) != len(expected) or list(subject) != expected:
             raise AssertionError(f"step {step}: size or iteration differs from list")
-        for item in (1, 2, 3, 4):
+        for item in %s:
             if (item in subject) != (item in expected):
                 raise AssertionError(f"step {step}: membership differs for {item}")
         if callable(getattr(subject, "index", None)):
@@ -255,10 +255,10 @@ _LIST_CHECK = """def %s(make):
 """
 
 
-def _list_check(name, steps, *, imports="import sys", limited=True):
+def _list_check(name, steps, *, imports="import sys", limited=True, members="(1, 2, 3, 4)"):
     """Format one comparison. Resource exhaustion leaves limited checks inconclusive."""
     propagate = "\n        except MemoryError:\n            raise" if limited else ""
-    return _LIST_CHECK % (name, imports, steps, propagate)
+    return _LIST_CHECK % (name, imports, steps, propagate, members)
 
 
 def _sequence_like(available):
@@ -384,14 +384,14 @@ def list_shallow_copies(operations):
             if owner and "append" in available and _sequence_like(available)]
 
 
-# (operator, initial list, index steps, slice steps). Operators discard the
+# (operator, initial list, compared members, index steps, slice steps). Operators discard the
 # method's own return value, like the corresponding statements.
 _ITEM_EDITS = {
-    "__setitem__": ("setitem", "[1, 2]",
+    "__setitem__": ("setitem", "[1, 2]", "(1, 2, 3, 4)",
                     ("-3, 3", "2, 3", "0, 3", "-1, 4"),
                     ("slice(0, 1), 3", "slice(0, 1), iter([3])", "slice(1, 1), [4]",
                      "slice(None, None, 2), [1]", "slice(None, None, 2), [1, 3]", "slice(1, None), []")),
-    "__delitem__": ("delitem", "[1, 2, 3, 4, 5]",
+    "__delitem__": ("delitem", "[1, 2, 3, 4, 5]", "(1, 2, 3, 4, 5)",
                     ("-6", "5", "-1", "0"),
                     ("slice(0, 1)", "slice(None, None, 2)", "slice(5, None)", "slice(None)")),
 }
@@ -406,10 +406,10 @@ def list_item_edits(operations):
                   "Use external time and memory limits.")
     cases = []
     for symbol, method in _list_gaps(operations, _ITEM_EDITS):
-        operator, initial, *groups = _ITEM_EDITS[method]
+        operator, initial, members, *groups = _ITEM_EDITS[method]
         snippet = "\n".join(
             _list_check(name, f"{initial}, ({', '.join(f'lambda s: {operator}(s, {step})' for step in steps)})",
-                        imports=f"from operator import {operator}")
+                        imports=f"from operator import {operator}", members=members)
             for name, steps in zip(("check", "check_slices"), groups))
         cases.append(dict(symbol=symbol, assumption=assumption, python=snippet))
     return cases

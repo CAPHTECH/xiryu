@@ -796,6 +796,31 @@ class ListComparisons(unittest.TestCase):
                     check(Recorder)
                     self.assertEqual(calls, expected)
 
+    def test_deleted_items_lose_membership(self):
+        # Each item in turn stays in a separate membership set after deletion.
+        class Stale(list):
+            def __init__(self, items):
+                super().__init__(items)
+                self.members = set(items)
+
+            def __delitem__(self, key):
+                super().__delitem__(key)
+                self.members = {m for m in self.members if m in list(self) or m == stale}
+
+            def __contains__(self, item):
+                return item in self.members
+
+        check, check_slices = self.item_edit_checks("__delitem__")
+        stale = None
+        check(Stale)
+        check_slices(Stale)
+        for stale in (1, 5):
+            with self.subTest(stale=stale), self.assertRaisesRegex(AssertionError, f"membership differs for {stale}"):
+                check(Stale)
+        for stale in (1, 2, 3, 4, 5):
+            with self.subTest(stale=stale), self.assertRaisesRegex(AssertionError, f"membership differs for {stale}"):
+                check_slices(Stale)
+
     def test_item_edits_propagate_memory_errors(self):
         class Exhausted(list):
             def __setitem__(self, key, value):
