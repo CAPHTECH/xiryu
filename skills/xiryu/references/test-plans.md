@@ -1241,8 +1241,7 @@ assumption and Python snippet for each eligible gap in `__setitem__` or
 
 After every step the snippet compares the exception type (a subclass of the
 list exception also matches), length, order,
-membership and, if index is callable, positions with list. The type must match exactly, so a subclass of
-IndexError is reported. Return values of the two methods are ignored, as in
+membership and, if index is callable, positions with list. Return values of the two methods are ignored, as in
 `x[i] = v` and `del x[i]`.
 
 This Track class wraps a negative index but does not reject one that is too
@@ -1316,7 +1315,8 @@ Subscripts such as `List[int]`, import aliases and qualified names such as
 project module, such as `from project._compat import UserList`, are not
 followed. The abstract methods of `Sequence` and `MutableSequence`, such as
 `__len__`, are candidates even if no visible class defines them, because a
-usable class must implement them somewhere. Without `--include-inherited` or `--compare-list` the inventory
+usable class must implement them somewhere. Suggestions go by method names, so a class that
+defines `append` or `insert` only to reject changes also gets them. Discard those. Without `--include-inherited` or `--compare-list` the inventory
 ignores these imports. With them, more visible operations can turn CALLS_OBSERVED (0) into
 COVERAGE_INSUFFICIENT (3). The scan combines candidate names without
 resolving runtime method order. Dynamic definitions, shadowing, branches

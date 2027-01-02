@@ -663,6 +663,7 @@ class ListComparisons(unittest.TestCase):
         case, = list_item_edits([row("C." + method), row("C.__len__"), row("C.__getitem__", "OBSERVED")])
         scope = {}
         exec(case["python"], scope)
+        self.assertIn("same type as those of list, or a subclass", case["assumption"])
         return scope["check"], scope["check_slices"]
 
     def test_item_edit_candidates_follow_gaps(self):
