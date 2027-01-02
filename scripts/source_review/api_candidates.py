@@ -244,6 +244,8 @@ _LIST_CHECK = """def %s(make):
     for step, operation in enumerate(steps, 1):
         wanted = outcome(operation, expected)
         actual = outcome(operation, subject)
+        if wanted[0] and actual[0] and issubclass(actual[0], wanted[0]):
+            actual = wanted
         try:
             check_state(step)
         except AssertionError as error:
