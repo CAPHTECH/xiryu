@@ -1,0 +1,14 @@
+antlr4-python3-runtime==4.8
+appdirs==1.4.4
+blinker==1.9.0
+numpy==2.0.2
+packaging==25.0
+platformdirs==4.4.0
+psygnal==0.14.2
+pydantic==1.10.24
+pymongo==3.13.0
+PyYAML==6.0.3
+six==1.17.0
+toolz==1.0.0
+typing_extensions==4.15.0
+vispy==0.15.2
