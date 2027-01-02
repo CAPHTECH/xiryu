@@ -219,7 +219,7 @@ _LIST_STEPS = {
 }
 
 _LIST_CHECK = """def %s(make):
-    import sys
+    %s
     expected, steps = %s
     subject = make(expected.copy())
 
@@ -232,7 +232,7 @@ _LIST_CHECK = """def %s(make):
     def check_state(step):
         if len(subject) != len(expected) or list(subject) != expected:
             raise AssertionError(f"step {step}: size or iteration differs from list")
-        for item in (1, 2, 3, 4):
+        for item in %s:
             if (item in subject) != (item in expected):
                 raise AssertionError(f"step {step}: membership differs for {item}")
         if callable(getattr(subject, "index", None)):
@@ -253,6 +253,12 @@ _LIST_CHECK = """def %s(make):
         if actual != wanted or type(actual[1]) is not type(wanted[1]):
             raise AssertionError(f"step {step}: expected {wanted}, got {actual}")
 """
+
+
+def _list_check(name, steps, *, imports="import sys", limited=True, members="(1, 2, 3, 4)"):
+    """Format one comparison. Resource exhaustion leaves limited checks inconclusive."""
+    propagate = "\n        except MemoryError:\n            raise" if limited else ""
+    return _LIST_CHECK % (name, imports, steps, propagate, members)
 
 
 def _sequence_like(available):
@@ -277,16 +283,12 @@ def list_comparisons(operations):
     for symbol, method in _list_gaps(operations, _LIST_STEPS):
         assumption = ("make(iterable) builds a fresh mutable sequence with "
                       "list semantics for distinct integers.")
-        snippet = _LIST_CHECK % ("check", _LIST_STEPS[method], "")
+        snippet = _list_check("check", _LIST_STEPS[method], limited=False)
         if method == "extend":
             assumption += (" Opt in to check_self_extend(make) only if self-extension "
                            "should preserve duplicates in order. Use external time and "
                            "memory limits because the sequence may grow without bound.")
-            # Resource exhaustion leaves the comparison inconclusive.
-            snippet += "\n" + _LIST_CHECK % (
-                "check_self_extend", "[1, 2], (lambda s: s.extend(s),)",
-                "\n        except MemoryError:\n            raise",
-            )
+            snippet += "\n" + _list_check("check_self_extend", "[1, 2], (lambda s: s.extend(s),)")
         cases.append(dict(symbol=symbol, assumption=assumption, python=snippet))
     return cases
 
@@ -298,10 +300,7 @@ def list_reinitializations(comparisons):
                   "Use only if the documented no-argument __init__ resets the "
                   "existing sequence to empty like list. Use only with a trusted "
                   "class where repeated initialization has no external side effects.")
-    snippet = _LIST_CHECK % (
-        "check_reinitialize", "[1, 2], (lambda s: s.__init__(),)",
-        "\n        except MemoryError:\n            raise",
-    )
+    snippet = _list_check("check_reinitialize", "[1, 2], (lambda s: s.__init__(),)")
     return [dict(owner=owner, assumption=assumption, python=snippet) for owner in owners]
 
 
@@ -383,3 +382,34 @@ def list_shallow_copies(operations):
     return [dict(owner=owner, assumption=assumption, python=_COPY_CHECK)
             for owner, available in methods.items()
             if owner and "append" in available and _sequence_like(available)]
+
+
+# (operator, initial list, compared members, index steps, slice steps). Operators discard the
+# method's own return value, like the corresponding statements.
+_ITEM_EDITS = {
+    "__setitem__": ("setitem", "[1, 2]", "(1, 2, 3, 4)",
+                    ("-3, 3", "2, 3", "0, 3", "-1, 4"),
+                    ("slice(0, 1), 3", "slice(0, 1), iter([3])", "slice(1, 1), [4]",
+                     "slice(None, None, 2), [1]", "slice(None, None, 2), [1, 3]", "slice(1, None), []")),
+    "__delitem__": ("delitem", "[1, 2, 3, 4, 5]", "(1, 2, 3, 4, 5)",
+                    ("-6", "5", "-1", "0"),
+                    ("slice(0, 1)", "slice(None, None, 2)", "slice(5, None)", "slice(None)")),
+}
+
+
+def list_item_edits(operations):
+    """Offer index checks and separate slice checks for assignment and deletion."""
+    assumption = ("Use only with a trusted make(iterable) that builds a fresh mutable sequence "
+                  "with list semantics for distinct integers. check(make) uses integer indices, "
+                  "including rejected ones. Call check_slices(make) only if the API also promises "
+                  "list semantics for slices. Exception types must equal those of list. "
+                  "Use external time and memory limits.")
+    cases = []
+    for symbol, method in _list_gaps(operations, _ITEM_EDITS):
+        operator, initial, members, *groups = _ITEM_EDITS[method]
+        snippet = "\n".join(
+            _list_check(name, f"{initial}, ({', '.join(f'lambda s: {operator}(s, {step})' for step in steps)})",
+                        imports=f"from operator import {operator}", members=members)
+            for name, steps in zip(("check", "check_slices"), groups))
+        cases.append(dict(symbol=symbol, assumption=assumption, python=snippet))
+    return cases

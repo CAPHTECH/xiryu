@@ -207,6 +207,10 @@ class Unrelated(External): pass
         self.assertIn("index", immutable)
         self.assertNotIn("append", immutable)
 
+    def test_later_import_replaces_local_class(self):
+        source = "class List: pass\nfrom typing import List\nclass C(List[int]): pass\n"
+        self.assertIn("C.append", api.inventory(source, include_inherited=True))
+
     def test_unknown_providers_are_not_guessed(self):
         # #558: a project module may export another meaning under the same name.
         for header, base in (

@@ -1222,6 +1222,81 @@ resource failure are inconclusive.
 not cover it, appends to the original, other mutators, nested values, the
 result type or other instance attributes.
 
+#### Check item assignment and deletion
+
+`--compare-list` adds `test_candidates.list_item_edits` with a symbol,
+assumption and Python snippet for each eligible gap in `__setitem__` or
+`__delitem__`. Each snippet defines two functions.
+
+- `check(make)` uses integer indices. It starts with indices just outside
+  both ends, which list rejects with IndexError, then edits the first and
+  last items.
+- `check_slices(make)` uses slices. Call it only if the API promises list
+  semantics for slices. Assignment covers a value that is not iterable
+  (TypeError), an iterator, an insertion, an extended slice with a wrong
+  (ValueError) and a right size, and an empty replacement. Deletion covers
+  a prefix, an extended slice, an empty range and the two remaining items
+  with `del x[:]`.
+
+After every step the snippet compares the exception type, length, order,
+membership and, if index is callable, positions with list. The type must match exactly, so a subclass of
+IndexError is reported. Return values of the two methods are ignored, as in
+`x[i] = v` and `del x[i]`.
+
+This Track class wraps a negative index but does not reject one that is too
+small. `del x[-5]` on four items silently removes the last one.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+w=$(mktemp -d)
+p=examples/api/coverage
+cat >"$w/track.py" <<'PYTHON'
+class Track(list):
+    def __delitem__(self, key):
+        if isinstance(key, int) and key < 0:
+            key += len(self)
+        super().__delitem__(key)
+PYTHON
+(
+set -e
+code=0
+"$x" test source --api-coverage --compare-list --domain protocol \
+  --source "$w/track.py" "$p/model.dsl" "$p/obs.toml" >"$w/edits.json" || code=$?
+test "$code" = 3
+jq -e '.test_candidates.list_item_edits[] | {symbol, assumption, python}' "$w/edits.json"
+)
+```
+
+Expect COVERAGE_INSUFFICIENT (3) and entries for `Track.__delitem__` and
+`Track.__setitem__`. Review the snippet, then run it in an isolated process
+as in this Linux example.
+
+```bash
+(
+set -eo pipefail
+ulimit -v 262144
+cat "$w/track.py" >"$w/test_edits.py"
+jq -er '.test_candidates.list_item_edits[] | select(.symbol == "Track.__delitem__") | .python' "$w/edits.json" >>"$w/test_edits.py"
+echo 'check_slices(Track); check(Track)' >>"$w/test_edits.py"
+timeout -s KILL 10 python3 -I -S -B "$w/test_edits.py"
+)
+```
+
+Expect exit 1 and an AssertionError starting with `step 1:` that names
+IndexError. The slices pass. After adding these two lines below
+`key += len(self)`, the same command exits 0 without output.
+
+```python
+            if key < 0:
+                raise IndexError("index out of range")
+```
+
+The checks do not cover other indices or slices, index objects other than
+int, negative steps, nested values, notifications or validation rules. An
+operation that was observed has no entry, even if only integer indices were
+tried. Both functions propagate MemoryError. A timeout or resource failure
+is inconclusive.
+
 #### Limits of the inherited scan
 
 The inherited scan follows earlier named bases in this file, built-in
@@ -1267,9 +1342,10 @@ fixes, the suggested checks distinguished one and all nine checks run
 without regard to suggestions distinguished two. Both were shallow copy
 fixes. The other eight checks distinguished none. The three misses were
 deletion at an index below the start, assignment of a non-iterable to a
-slice and assignment of an iterator to a slice. No check calls these
-operations. Test index and slice assignment and deletion separately.
-Five fixes are too few to estimate a general detection rate.
+slice and assignment of an iterator to a slice. None of the nine checks
+calls these operations. M41 adds them as
+[item edits](#check-item-assignment-and-deletion) and distinguishes all
+three as known regressions, which does not change the M39 scores. Five fixes are too few to estimate a general detection rate.
 
 In M39 one copy fix was missed by the suggestions because its class
 inherited from `typing.MutableSequence`. M40 follows that base and

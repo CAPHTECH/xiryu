@@ -232,6 +232,13 @@ class InheritedCli(unittest.TestCase):
                 scope = {}
                 exec(case["python"], scope)
                 scope["check_result_type"](list, list, exact=True)
+            edits = compared["test_candidates"].pop("list_item_edits")
+            self.assertEqual({c["symbol"] for c in edits}, {"Seq.__setitem__", "Seq.__delitem__"})
+            for case in edits:
+                scope = {}
+                exec(case["python"], scope)
+                scope["check"](list)
+                scope["check_slices"](list)
             copies = compared["test_candidates"].pop("list_shallow_copies")
             self.assertEqual([c["owner"] for c in copies], ["Seq"])
             scope = {}
@@ -357,6 +364,41 @@ class Wrapped(MutableSequence[int]):
                 else:
                     with self.assertRaisesRegex(AssertionError, "original after appending to the copy"):
                         scope["check_shallow_copy"](scope[owner])
+
+    def test_item_edit_guide_example(self):
+        # The guide's Track wraps a negative index instead of rejecting it.
+        broken = """class Track(list):
+    def __delitem__(self, key):
+        if isinstance(key, int) and key < 0:
+            key += len(self)
+        super().__delitem__(key)
+"""
+        guard = """            if key < 0:
+                raise IndexError("index out of range")
+"""
+        guide = (REPO / "skills/xiryu/references/test-plans.md").read_text(encoding="utf-8")
+        self.assertTrue(broken in guide, "Track example differs from the guide")
+        fixed = broken.replace("            key += len(self)\n", "            key += len(self)\n" + guard)
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "track.py"
+            for text in (broken, fixed):
+                source.write_text(text)
+                proc = run_xiryu("test", "source", "--domain", "protocol", "--api-coverage",
+                                 "--compare-list", "--source", str(source),
+                                 str(QUEUE / "model.dsl"), str(QUEUE / "obs.toml"))
+                self.assertEqual(proc.returncode, 3, proc.stderr)
+                report = json.loads(proc.stdout)
+                self.assertEqual(report["result"], "COVERAGE_INSUFFICIENT")
+                cases = {c["symbol"]: c["python"] for c in report["test_candidates"]["list_item_edits"]}
+                self.assertEqual(set(cases), {"Track.__setitem__", "Track.__delitem__"})
+                scope = {}
+                exec(text + "\n" + cases["Track.__delitem__"], scope)
+                scope["check_slices"](scope["Track"])
+                if text is broken:
+                    with self.assertRaisesRegex(AssertionError, "step 1:.*IndexError"):
+                        scope["check"](scope["Track"])
+                else:
+                    scope["check"](scope["Track"])
 
     def test_unordered_set_pop_is_not_list_pop(self):
         with tempfile.TemporaryDirectory() as d:

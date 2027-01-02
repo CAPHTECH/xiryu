@@ -658,6 +658,182 @@ class ListComparisons(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "^initial sequence:"):
             check(Endless)
 
+    def item_edit_checks(self, method):
+        from source_review.api_candidates import list_item_edits
+        case, = list_item_edits([row("C." + method), row("C.__len__"), row("C.__getitem__", "OBSERVED")])
+        scope = {}
+        exec(case["python"], scope)
+        return scope["check"], scope["check_slices"]
+
+    def test_item_edit_candidates_follow_gaps(self):
+        # #560: M39 missed three fixes to item assignment and deletion.
+        from source_review.api_candidates import list_item_edits
+        ops = [row("C.__setitem__"), row("C.__delitem__"), row("C.__len__", "OBSERVED"), row("C.__iter__"),
+               row("Seen.__setitem__", "OBSERVED"), row("Seen.__delitem__"), row("Seen.__len__"),
+               row("Seen.__getitem__"), row("Map.__setitem__"), row("Map.keys"), row("Map.__len__"),
+               row("Map.__iter__"), row("Partial.__delitem__"), row("Partial.__len__"), row("__delitem__")]
+        before = deepcopy(ops)
+        cases = list_item_edits(ops)
+        self.assertEqual(ops, before)
+        self.assertEqual([c["symbol"] for c in cases], ["C.__setitem__", "C.__delitem__", "Seen.__delitem__"])
+        self.assertEqual(list_item_edits([]), [])
+        for case in cases:
+            self.assertEqual(set(case), {"symbol", "assumption", "python"})
+            for term in ("integer indices", "check_slices", "only if", "trusted", "limits"):
+                self.assertIn(term, case["assumption"])
+
+    def test_item_edits_accept_list_semantics(self):
+        from collections import UserList
+
+        class Returning(list):
+            # Statements discard the value returned by these methods.
+            def __setitem__(self, key, value):
+                super().__setitem__(key, value)
+                return self
+
+            def __delitem__(self, key):
+                super().__delitem__(key)
+                return self
+
+        for method in ("__setitem__", "__delitem__"):
+            for check in self.item_edit_checks(method):
+                for factory in (list, UserList, Returning):
+                    with self.subTest(method=method, check=check.__name__, factory=factory):
+                        check(factory)
+
+    def test_index_checks_do_not_require_slices(self):
+        class IndexOnly(list):
+            def __setitem__(self, key, value):
+                if isinstance(key, slice):
+                    raise NotImplementedError()
+                super().__setitem__(key, value)
+
+            def __delitem__(self, key):
+                if isinstance(key, slice):
+                    raise NotImplementedError()
+                super().__delitem__(key)
+
+        for method in ("__setitem__", "__delitem__"):
+            check, check_slices = self.item_edit_checks(method)
+            check(IndexOnly)
+            with self.assertRaises(AssertionError):
+                check_slices(IndexOnly)
+
+    def test_item_edits_detect_wrong_results(self):
+        # The first fault of each list is the defect fixed upstream in M39.
+        class Broken(list):
+            def __setitem__(self, key, value):
+                if isinstance(key, slice):
+                    if fault == "ignore scalar" and not hasattr(value, "__iter__"):
+                        return
+                    if fault == "reject iterator" and not hasattr(value, "__len__"):
+                        raise TypeError()
+                    if fault == "ignore size" and key.step is not None:
+                        value = (list(value) * 2)[:len(range(*key.indices(len(self))))]
+                    if fault == "no insert" and key.start == key.stop == 1:
+                        return
+                elif not -len(self) <= key < len(self):
+                    if fault == "wrap":
+                        key %= len(self)
+                    if fault == "ignore range":
+                        return
+                    if fault == "append" and key >= 0:
+                        return self.append(value)
+                elif key < 0 and fault == "shift":
+                    key += 1 - len(self)
+                super().__setitem__(key, value)
+
+            def __delitem__(self, key):
+                if isinstance(key, slice):
+                    if fault == "ignore step":
+                        key = slice(key.start, key.stop)
+                    if fault == "first only" and key == slice(None):
+                        key = slice(0, 1)
+                elif not -len(self) <= key < len(self):
+                    if fault == "wrap" and key < 0:
+                        key += len(self)
+                    if fault == "ignore range":
+                        return
+                    if fault == "wrong error":
+                        raise KeyError(key)
+                super().__delitem__(key)
+
+        for method, indices, slices in (
+                ("__setitem__", ("wrap", "ignore range", "append", "shift"),
+                 ("ignore scalar", "reject iterator", "ignore size", "no insert")),
+                ("__delitem__", ("wrap", "ignore range", "wrong error"), ("ignore step", "first only"))):
+            for check, faults in zip(self.item_edit_checks(method), (indices, slices)):
+                fault = None
+                check(Broken)
+                for fault in faults:
+                    with self.subTest(method=method, check=check.__name__, fault=fault):
+                        with self.assertRaisesRegex(AssertionError, "step "):
+                            check(Broken)
+
+    def test_item_edit_steps(self):
+        # Pin every call, since one fault can hide that another step is gone.
+        calls = []
+
+        class Recorder(list):
+            def __setitem__(self, key, value):
+                calls.append((key, value if isinstance(value, (int, list)) else type(value)))
+                super().__setitem__(key, value)
+
+            def __delitem__(self, key):
+                calls.append(key)
+                super().__delitem__(key)
+
+        every_other = slice(None, None, 2)
+        for method, indices, slices in (
+                ("__setitem__", [(-3, 3), (2, 3), (0, 3), (-1, 4)],
+                 [(slice(0, 1), 3), (slice(0, 1), type(iter([]))), (slice(1, 1), [4]),
+                  (every_other, [1]), (every_other, [1, 3]), (slice(1, None), [])]),
+                ("__delitem__", [-6, 5, -1, 0],
+                 [slice(0, 1), every_other, slice(5, None), slice(None)])):
+            for check, expected in zip(self.item_edit_checks(method), (indices, slices)):
+                with self.subTest(method=method, check=check.__name__):
+                    calls.clear()
+                    check(Recorder)
+                    self.assertEqual(calls, expected)
+
+    def test_deleted_items_lose_membership(self):
+        # Each item in turn stays in a separate membership set after deletion.
+        class Stale(list):
+            def __init__(self, items):
+                super().__init__(items)
+                self.members = set(items)
+
+            def __delitem__(self, key):
+                super().__delitem__(key)
+                self.members = {m for m in self.members if m in list(self) or m == stale}
+
+            def __contains__(self, item):
+                return item in self.members
+
+        check, check_slices = self.item_edit_checks("__delitem__")
+        stale = None
+        check(Stale)
+        check_slices(Stale)
+        for stale in (1, 5):
+            with self.subTest(stale=stale), self.assertRaisesRegex(AssertionError, f"membership differs for {stale}"):
+                check(Stale)
+        for stale in (1, 2, 3, 4, 5):
+            with self.subTest(stale=stale), self.assertRaisesRegex(AssertionError, f"membership differs for {stale}"):
+                check_slices(Stale)
+
+    def test_item_edits_propagate_memory_errors(self):
+        class Exhausted(list):
+            def __setitem__(self, key, value):
+                raise MemoryError()
+
+            def __delitem__(self, key):
+                raise MemoryError()
+
+        for method in ("__setitem__", "__delitem__"):
+            for check in self.item_edit_checks(method):
+                with self.assertRaises(MemoryError):
+                    check(Exhausted)
+
     def test_pop_result_and_exception_types(self):
         from source_review.api_candidates import list_comparisons
         case, = list_comparisons([row("C.pop"), row("C.__len__"), row("C.__getitem__")])

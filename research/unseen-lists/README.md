@@ -142,3 +142,31 @@ d127c962）は、プロジェクト内の互換モジュール `persistent._comp
 
 修正を知った上での変更なので、M39 の得点は変えない。M40 以降の版で measure.py を
 実行すると `suggested` の110行だけが保存値と異なる。M39 の再現には M39 の版を使う。
+
+## M41 での代入と削除の再検査 (#560)
+
+M41 の版で、`w` に上と同じ作業ディレクトリのパスを入れて実行する。
+
+```sh
+python3 -B research/unseen-lists/item_edits.py "$w" "$w/py3.11.17/bin/python" "$w/py3.9.25/bin/python"
+```
+
+39組の親から提案された `list_item_edits` の候補を、同じ組の両版に適用した。
+persistent の2組は候補がなく、37組×4検査の148件を比べた。
+
+| 変更 | 検査 | 親 | 変更後 |
+|---|---|---|---|
+| psygnal 219fd592 | `__delitem__` の check | 失敗 | 成功 |
+| SQLAlchemy a93d1835 | `__setitem__` の check_slices | 失敗 | 成功 |
+| traits b0c013d0 | `__setitem__` の check_slices | 失敗 | 成功 |
+| SQLAlchemy ba0e5081 | `__setitem__` の check_slices | 成功 | 失敗 |
+
+M39 で見逃した3件をすべて識別した。ba0e5081 は a93d1835 が直した不具合を
+持ち込んだ変更で、その混入も見分ける。両版とも同じ失敗になった16件は、
+この3件の不具合が残っている版だった。ほかの128件は両版で成功した。
+
+同じ検査を M33 の FrozenList と BoxList の81版、M37 の UserList の10版にも
+適用し、すべて成功した。この確認のコードは保存していない。
+
+修正を知った上で作った検査なので、M39 の得点は変えない。未見の修正に対する
+検出率は不明。

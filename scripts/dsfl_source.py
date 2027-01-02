@@ -179,6 +179,7 @@ def test_candidates(report, model, domain, include_sequences=False, select_check
         result["list_comparisons"] = api_candidates.list_comparisons(operations)
         result["list_reinitializations"] = api_candidates.list_reinitializations(result["list_comparisons"])
         result["list_result_types"] = api_candidates.list_result_types(operations)
+        result["list_item_edits"] = api_candidates.list_item_edits(operations)
         result["list_shallow_copies"] = api_candidates.list_shallow_copies(operations)
     return result
 
