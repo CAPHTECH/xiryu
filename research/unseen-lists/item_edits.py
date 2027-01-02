@@ -50,7 +50,8 @@ def main(repos, python311, python39):
             print(project, fix, method, check, "only", passing, "passes:", after if before == "pass" else before)
     same = sum(before == after != "pass" for *_, before, after in rows)
     print(f"{len(rows)} comparisons, {same} with the same failure on both sides")
-    if changed != EXPECTED or same != 16:
+    passed = sum(before == after == "pass" for *_, before, after in rows)
+    if changed != EXPECTED or (len(rows), same, passed) != (148, 16, 128):
         raise SystemExit("unexpected outcomes")
 
 

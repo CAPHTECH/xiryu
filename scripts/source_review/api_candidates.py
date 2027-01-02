@@ -391,9 +391,9 @@ _ITEM_EDITS = {
                     ("-3, 3", "2, 3", "0, 3", "-1, 4"),
                     ("slice(0, 1), 3", "slice(0, 1), iter([3])", "slice(1, 1), [4]",
                      "slice(None, None, 2), [1]", "slice(None, None, 2), [1, 3]", "slice(1, None), []")),
-    "__delitem__": ("delitem", "[1, 2, 3, 4]",
-                    ("-5", "4", "-1", "0"),
-                    ("slice(None, None, 2)", "slice(0, 1)", "slice(5, None)", "slice(None)")),
+    "__delitem__": ("delitem", "[1, 2, 3, 4, 5]",
+                    ("-6", "5", "-1", "0"),
+                    ("slice(0, 1)", "slice(None, None, 2)", "slice(5, None)", "slice(None)")),
 }
 
 

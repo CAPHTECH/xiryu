@@ -1235,10 +1235,11 @@ assumption and Python snippet for each eligible gap in `__setitem__` or
   semantics for slices. Assignment covers a value that is not iterable
   (TypeError), an iterator, an insertion, an extended slice with a wrong
   (ValueError) and a right size, and an empty replacement. Deletion covers
-  an extended slice, a prefix, an empty range and everything that remains.
+  a prefix, an extended slice, an empty range and the two remaining items
+  with `del x[:]`.
 
-After every step the snippet compares the exception type, length, order and
-membership with list. The type must match exactly, so a subclass of
+After every step the snippet compares the exception type, length, order,
+membership and, if index is callable, positions with list. The type must match exactly, so a subclass of
 IndexError is reported. Return values of the two methods are ignored, as in
 `x[i] = v` and `del x[i]`.
 

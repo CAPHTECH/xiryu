@@ -730,7 +730,7 @@ class ListComparisons(unittest.TestCase):
                         raise TypeError()
                     if fault == "ignore size" and key.step is not None:
                         value = (list(value) * 2)[:len(range(*key.indices(len(self))))]
-                    if fault == "no insert" and key.start == key.stop:
+                    if fault == "no insert" and key.start == key.stop == 1:
                         return
                 elif not -len(self) <= key < len(self):
                     if fault == "wrap":
@@ -747,8 +747,8 @@ class ListComparisons(unittest.TestCase):
                 if isinstance(key, slice):
                     if fault == "ignore step":
                         key = slice(key.start, key.stop)
-                    if fault == "keep first" and key == slice(None):
-                        key = slice(1, None)
+                    if fault == "first only" and key == slice(None):
+                        key = slice(0, 1)
                 elif not -len(self) <= key < len(self):
                     if fault == "wrap" and key < 0:
                         key += len(self)
@@ -761,7 +761,7 @@ class ListComparisons(unittest.TestCase):
         for method, indices, slices in (
                 ("__setitem__", ("wrap", "ignore range", "append", "shift"),
                  ("ignore scalar", "reject iterator", "ignore size", "no insert")),
-                ("__delitem__", ("wrap", "ignore range", "wrong error"), ("ignore step", "keep first"))):
+                ("__delitem__", ("wrap", "ignore range", "wrong error"), ("ignore step", "first only"))):
             for check, faults in zip(self.item_edit_checks(method), (indices, slices)):
                 fault = None
                 check(Broken)
@@ -769,6 +769,32 @@ class ListComparisons(unittest.TestCase):
                     with self.subTest(method=method, check=check.__name__, fault=fault):
                         with self.assertRaisesRegex(AssertionError, "step "):
                             check(Broken)
+
+    def test_item_edit_steps(self):
+        # Pin every call, since one fault can hide that another step is gone.
+        calls = []
+
+        class Recorder(list):
+            def __setitem__(self, key, value):
+                calls.append((key, value if isinstance(value, (int, list)) else type(value)))
+                super().__setitem__(key, value)
+
+            def __delitem__(self, key):
+                calls.append(key)
+                super().__delitem__(key)
+
+        every_other = slice(None, None, 2)
+        for method, indices, slices in (
+                ("__setitem__", [(-3, 3), (2, 3), (0, 3), (-1, 4)],
+                 [(slice(0, 1), 3), (slice(0, 1), type(iter([]))), (slice(1, 1), [4]),
+                  (every_other, [1]), (every_other, [1, 3]), (slice(1, None), [])]),
+                ("__delitem__", [-6, 5, -1, 0],
+                 [slice(0, 1), every_other, slice(5, None), slice(None)])):
+            for check, expected in zip(self.item_edit_checks(method), (indices, slices)):
+                with self.subTest(method=method, check=check.__name__):
+                    calls.clear()
+                    check(Recorder)
+                    self.assertEqual(calls, expected)
 
     def test_item_edits_propagate_memory_errors(self):
         class Exhausted(list):
