@@ -57,7 +57,9 @@ def _definitions(scope):
 def _imported_bases(node):
     """Yield (name in the source, methods) for known standard bases."""
     def methods(classes):
-        return set().union(*map(_concrete_methods, classes))
+        # A usable class also implements the abstract methods, perhaps in another file.
+        required = (getattr(cls, "__abstractmethods__", ()) for cls in classes)
+        return set().union(*map(_concrete_methods, classes), *required)
 
     from_module = isinstance(node, ast.ImportFrom)
     if from_module and node.level:

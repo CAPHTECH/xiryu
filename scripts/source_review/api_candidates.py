@@ -244,6 +244,8 @@ _LIST_CHECK = """def %s(make):
     for step, operation in enumerate(steps, 1):
         wanted = outcome(operation, expected)
         actual = outcome(operation, subject)
+        if wanted[0] and actual[0] and issubclass(actual[0], wanted[0]):
+            actual = wanted
         try:
             check_state(step)
         except AssertionError as error:
@@ -402,7 +404,7 @@ def list_item_edits(operations):
     assumption = ("Use only with a trusted make(iterable) that builds a fresh mutable sequence "
                   "with list semantics for distinct integers. check(make) uses integer indices, "
                   "including rejected ones. Call check_slices(make) only if the API also promises "
-                  "list semantics for slices. Exception types must equal those of list. "
+                  "list semantics for slices. Exceptions must have the same type as those of list, or a subclass. "
                   "Use external time and memory limits.")
     cases = []
     for symbol, method in _list_gaps(operations, _ITEM_EDITS):

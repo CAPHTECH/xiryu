@@ -1003,7 +1003,8 @@ Targets need a gap, `__len__` and either `__iter__` or `__getitem__` on the
 same class. A visible `keys` excludes mapping-like owners. A visible
 `discard` without `__getitem__` excludes unordered sets. These are name
 heuristics. At each step,
-compare the return value and its type or the exception type. Also compare
+compare the return value and its type or the exception type. A subclass of
+the exception that `list` raises also matches. Also compare
 length, order, membership of integers 1 through 4 and positions of present
 items when index is callable, initially and after each step including
 rejection. The ordinary inputs use distinct values. These checks do not
@@ -1238,9 +1239,9 @@ assumption and Python snippet for each eligible gap in `__setitem__` or
   a prefix, an extended slice, an empty range and the two remaining items
   with `del x[:]`.
 
-After every step the snippet compares the exception type, length, order,
-membership and, if index is callable, positions with list. The type must match exactly, so a subclass of
-IndexError is reported. Return values of the two methods are ignored, as in
+After every step the snippet compares the exception type (a subclass of the
+list exception also matches), length, order,
+membership and, if index is callable, positions with list. Return values of the two methods are ignored, as in
 `x[i] = v` and `del x[i]`.
 
 This Track class wraps a negative index but does not reject one that is too
@@ -1312,7 +1313,10 @@ Subscripts such as `List[int]`, import aliases and qualified names such as
 `typing.List`, `collections.UserList` or `abc.MutableSequence` after
 `from collections import abc` also work. Names re-exported by a
 project module, such as `from project._compat import UserList`, are not
-followed. Without `--include-inherited` or `--compare-list` the inventory
+followed. The abstract methods of `Sequence` and `MutableSequence`, such as
+`__len__`, are candidates even if no visible class defines them, because a
+usable class must implement them somewhere. Suggestions go by method names, so a class that
+defines `append` or `insert` only to reject changes also gets them. Discard those. Without `--include-inherited` or `--compare-list` the inventory
 ignores these imports. With them, more visible operations can turn CALLS_OBSERVED (0) into
 COVERAGE_INSUFFICIENT (3). The scan combines candidate names without
 resolving runtime method order. Dynamic definitions, shadowing, branches
@@ -1366,12 +1370,11 @@ evidence there. One of these fixes also repaired self-extension.
 `check_self_extend` reached the resource limit only on its parent, which the
 scoring does not count, and was not suggested.
 
-M42 also found two defects in the checks. They compare exception classes
-exactly, so a class that raises its own subclass of IndexError or
-TypeError fails although handlers for the base class work. Read the message before
-treating such a failure as a bug. A class that inherits `__len__` from a base in
-another file gets no list suggestions, even if it also inherits
-MutableSequence. Use the stand-in class below there.
+M42 also found two defects in the checks, which M43 fixes. A class that raised its own
+subclass of IndexError or TypeError failed although handlers for the base
+class work. The list comparisons and item edits now accept such a subclass. A class that inherited
+`__len__` from a base in another file got no list suggestions even if it
+also inherited MutableSequence. It now gets them. The M42 scores are unchanged.
 
 If a class has list semantics through a base that the scan does not
 follow, a missing entry is no evidence. Generate the snippets from a
