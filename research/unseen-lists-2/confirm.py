@@ -56,6 +56,12 @@ CASES = {
                  "expected (None, [2]), got ('IndexError', [2])"),
     "283327e2": ("urwid.MonitoredFocusList", "s.__imul__(Index()) and None",
                  "expected (None, [1, 2, 3, 1, 2, 3]), got (None, [1, 2, 3])"),
+    "b7aaf58e": ("omegaconf.ListConfig", "s.extend(5)",
+                 "expected ('TypeError', [1, 2, 3]), got ('AssertionError', [1, 2, 3])"),
+    "a7658c75": ("mongoengine.BaseList", "[s.pop(i) for i, v in enumerate(s) if v % 2]",
+                 "expected ([1, 3], [2]), got ('IndexError', [2])"),
+    "5c100223": ("napari.EventedList", "setitem(s, slice(0, 1), iter([7, 8]))",
+                 "expected (None, [7, 8, 2, 3]), got (None, [2, 3])"),
 }
 
 

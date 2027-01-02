@@ -1354,17 +1354,21 @@ are unchanged because this fix was already known.
 
 M42 (research/unseen-lists-2) repeated the measurement on 285 changes to
 seven classes from five other projects, again fixing the sample, checks and
-scoring first. Of eleven confirmed fixes, all in two projects, the
+scoring first. Of fourteen confirmed fixes, twelve in two projects, the
 suggested checks distinguished three: a shallow copy, deletion at index -1
 and assignment of an iterator to a slice. The M39 version distinguished
-only the first. The misses were reads and deletions with negative slice
-bounds or steps, `insert` at a negative index, `index` bounds, `==`,
-self-extension (stopped by the resource limit) and index arguments that are not
-plain integers. Passing checks are no evidence for these operations.
+only the first. One more slice assignment was distinguished only by a check
+that was not suggested. The misses were reads and deletions with negative slice
+bounds or steps, `insert` at a negative index, `index` bounds, `==`, `extend` with
+a non-iterable, `pop` while iterating and index arguments that are not plain
+integers. The list checks do not call these operations, so passing them is no
+evidence there. One of these fixes also repaired self-extension.
+`check_self_extend` reached the resource limit only on its parent, which the
+scoring does not count, and was not suggested.
 
 M42 also found two defects in the checks. They compare exception classes
 exactly, so a class that raises its own subclass of IndexError or
-TypeError fails although `except IndexError` works. Read the message before
+TypeError fails although handlers for the base class work. Read the message before
 treating such a failure as a bug. A class that inherits `__len__` from a base in
 another file gets no list suggestions, even if it also inherits
 MutableSequence. Use the stand-in class below there.
